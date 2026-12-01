@@ -105,28 +105,17 @@ struct EmptyCanvasView: View {
 
     private var floatingTopBar: some View {
         HStack {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 Circle()
                     .fill(DarkroomTheme.accent)
-                    .frame(width: 8, height: 8)
-                    .shadow(color: DarkroomTheme.accent.opacity(0.65), radius: 6, x: 0, y: 0)
+                    .frame(width: 7, height: 7)
 
                 Text("AmberRoll")
-                    .font(.system(size: 18, weight: .semibold))
-                    .tracking(0.3)
+                    .font(.system(size: 18, weight: .semibold, design: .default))
+                    .tracking(-0.2)
                     .foregroundStyle(DarkroomTheme.textPrimary)
             }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 8)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .environment(\.colorScheme, .dark)
-                    .overlay {
-                        Capsule(style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                    }
-            )
+            .shadow(color: .black.opacity(0.45), radius: 8, x: 0, y: 2)
 
             Spacer()
 
@@ -138,7 +127,7 @@ struct EmptyCanvasView: View {
                     Image(systemName: "questionmark")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(DarkroomTheme.textPrimary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 34, height: 34)
                         .background(
                             Circle()
                                 .fill(.ultraThinMaterial)
@@ -160,25 +149,31 @@ struct EmptyCanvasView: View {
 
     private var editorialBottomStage: some View {
         VStack(alignment: .leading, spacing: 18) {
-            // 1. Quiet live stock caption + crisp editorial title
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 7) {
+            // 1. Native SF Pro live readout of the currently previewed film stock
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
                     Circle()
                         .fill(Color(hex: activePreset.swatchHex))
-                        .frame(width: 7, height: 7)
+                        .frame(width: 6, height: 6)
 
                     Text("\(activePreset.codeBadge) · \(activePreset.brandLine)")
                         .font(DarkroomTheme.monoBadgeFont)
-                        .tracking(1.1)
+                        .tracking(0.9)
                         .foregroundStyle(DarkroomTheme.accent)
                 }
-                .animation(.easeOut(duration: 0.2), value: activePreset.id)
 
-                Text("Real film color,\neffortlessly.")
-                    .font(.system(size: 33, weight: .semibold, design: .serif))
-                    .lineSpacing(1)
+                Text(activePreset.name)
+                    .font(.system(size: 32, weight: .bold, design: .default))
+                    .tracking(-0.8)
                     .foregroundStyle(DarkroomTheme.textPrimary)
+
+                Text(activePreset.subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(DarkroomTheme.textPrimary.opacity(0.68))
             }
+            .id(activePreset.id)
+            .transition(.opacity)
+            .animation(.easeOut(duration: 0.2), value: activePreset.id)
             .padding(.horizontal, 20)
 
             // 2. Interactive live film-stock switcher pills
