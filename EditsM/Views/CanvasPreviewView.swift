@@ -4,6 +4,7 @@ import UIKit
 struct CanvasPreviewView: View {
     let image: UIImage
     let dimensionsLabel: String
+    let activePresetLabel: String?
     let isLoading: Bool
 
     var body: some View {
@@ -15,7 +16,6 @@ struct CanvasPreviewView: View {
                 .shadow(color: .black.opacity(0.45), radius: 18, x: 0, y: 10)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .animation(.easeOut(duration: 0.2), value: image)
 
             if isLoading {
                 ZStack {
@@ -34,22 +34,42 @@ struct CanvasPreviewView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottomTrailing) {
-            Text(dimensionsLabel)
-                .font(DarkroomTheme.monoBadgeFont)
-                .foregroundStyle(DarkroomTheme.textSecondary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(DarkroomTheme.surface.opacity(0.85))
-                        .overlay {
+        .overlay(alignment: .bottom) {
+            HStack {
+                if let activePresetLabel {
+                    Text(activePresetLabel)
+                        .font(DarkroomTheme.monoBadgeFont)
+                        .foregroundStyle(DarkroomTheme.accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(
                             Capsule(style: .continuous)
-                                .strokeBorder(DarkroomTheme.border, lineWidth: 1)
-                        }
-                )
-                .padding(.trailing, 20)
-                .padding(.bottom, 12)
+                                .fill(DarkroomTheme.surface.opacity(0.88))
+                                .overlay {
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(DarkroomTheme.accent.opacity(0.35), lineWidth: 1)
+                                }
+                        )
+                }
+
+                Spacer()
+
+                Text(dimensionsLabel)
+                    .font(DarkroomTheme.monoBadgeFont)
+                    .foregroundStyle(DarkroomTheme.textSecondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(DarkroomTheme.surface.opacity(0.85))
+                            .overlay {
+                                Capsule(style: .continuous)
+                                    .strokeBorder(DarkroomTheme.border, lineWidth: 1)
+                            }
+                    )
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
         }
     }
 }

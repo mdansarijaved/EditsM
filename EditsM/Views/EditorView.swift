@@ -16,10 +16,20 @@ struct EditorView: View {
                 CanvasPreviewView(
                     image: previewImage,
                     dimensionsLabel: loadedPhoto.formattedDimensions,
+                    activePresetLabel: viewModel.selectedPreset.isOriginal
+                        ? nil
+                        : viewModel.selectedPreset.name.uppercased(),
                     isLoading: viewModel.isLoadingPhoto
                 )
 
-                bottomDeck(for: loadedPhoto)
+                FilterStripView(
+                    presets: viewModel.visiblePresets,
+                    selectedPreset: viewModel.selectedPreset,
+                    selectedCategory: viewModel.selectedCategory,
+                    thumbnailProvider: { viewModel.thumbnailImage(for: $0) },
+                    onSelectCategory: { viewModel.selectCategory($0) },
+                    onSelectPreset: { viewModel.selectPreset($0) }
+                )
             } else {
                 EmptyCanvasView(
                     selectedPickerItem: $viewModel.selectedPickerItem,
@@ -115,40 +125,6 @@ struct EditorView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(DarkroomTheme.surface)
-    }
-
-    private func bottomDeck(for photo: LoadedPhoto) -> some View {
-        VStack(spacing: 10) {
-            Divider()
-                .overlay(DarkroomTheme.border)
-
-            HStack {
-                HStack(spacing: 8) {
-                    Text("ORIGINAL")
-                        .font(DarkroomTheme.monoBadgeFont)
-                        .foregroundStyle(DarkroomTheme.accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(DarkroomTheme.accentSoft)
-                        )
-
-                    Text("Photo ready for film filters")
-                        .font(.footnote)
-                        .foregroundStyle(DarkroomTheme.textSecondary)
-                }
-
-                Spacer()
-
-                Text(photo.formattedDimensions)
-                    .font(DarkroomTheme.monoCaptionFont)
-                    .foregroundStyle(DarkroomTheme.textSecondary)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 16)
-        }
-        .background(DarkroomTheme.surface.ignoresSafeArea(edges: .bottom))
     }
 }
 

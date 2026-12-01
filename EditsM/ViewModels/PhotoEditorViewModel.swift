@@ -16,6 +16,9 @@ final class PhotoEditorViewModel {
     private(set) var loadedPhoto: LoadedPhoto?
     private(set) var renderedPreviewImage: UIImage?
     private(set) var selectedPreset: FilmFilterPreset = .original
+    var selectedCategory: FilmCategory = .all
+    private(set) var presetThumbnails: [String: UIImage] = [:]
+
     var adjustments: EditAdjustments = .neutral {
         didSet {
             guard adjustments != oldValue else { return }
@@ -30,6 +33,7 @@ final class PhotoEditorViewModel {
     private let filterEngine: FilmFilterEngine
     private var loadTask: Task<Void, Never>?
     private var renderTask: Task<Void, Never>?
+    private var thumbnailTask: Task<Void, Never>?
 
     init(filterEngine: FilmFilterEngine = FilmFilterEngine()) {
         self.filterEngine = filterEngine
@@ -43,14 +47,26 @@ final class PhotoEditorViewModel {
         !selectedPreset.isOriginal || !adjustments.isDefault
     }
 
+    var visiblePresets: [FilmFilterPreset] {
+        FilmFilterCatalog.presets(for: selectedCategory)
+    }
+
     var displayedPreviewImage: UIImage? {
         renderedPreviewImage ?? loadedPhoto?.previewImage
+    }
+
+    func thumbnailImage(for preset: FilmFilterPreset) -> UIImage? {
+        presetThumbnails[preset.id] ?? loadedPhoto?.thumbnailSourceImage
     }
 
     func selectPreset(_ preset: FilmFilterPreset) {
         guard selectedPreset != preset else { return }
         selectedPreset = preset
         schedulePreviewRender()
+    }
+
+    func selectCategory(_ category: FilmCategory) {
+        selectedCategory = category
     }
 
     func resetEdits() {
@@ -67,10 +83,14 @@ final class PhotoEditorViewModel {
         loadTask = nil
         renderTask?.cancel()
         renderTask = nil
+        thumbnailTask?.cancel()
+        thumbnailTask = nil
         selectedPickerItem = nil
         loadedPhoto = nil
         renderedPreviewImage = nil
+        presetThumbnails = [:]
         selectedPreset = .original
+        selectedCategory = .all
         adjustments = .neutral
         isLoadingPhoto = false
         isRenderingPreview = false
@@ -103,6 +123,54 @@ final class PhotoEditorViewModel {
         return await Task.detached(priority: .utility) {
             engine.render(image: sourceImage, recipe: preset.recipe, adjustments: .neutral)
         }.value
+    }
+
+    private func generatePresetThumbnails(for photo: LoadedPhoto) {
+        thumbnailTask?.cancel()
+
+        // Seed Original immediately so the first frame renders without delay.
+        presetThumbnails = [FilmFilterPreset.original.id: photo.thumbnailSourceImage]
+
+        let targetPhotoID = photo.id
+        let sourceImage = photo.thumbnailSourceImage
+        let presetsToRender = FilmFilterCatalog.allPresets.filter { !$0.isOriginal }
+        let engine = filterEngine
+
+        thumbnailTask = Task { [weak self] in
+            let renderedBatch = await Task.detached(priority: .utility) {
+                await withTaskGroup(of: (String, UIImage?).self, returning: [String: UIImage].self) { group in
+                    for preset in presetsToRender {
+                        group.addTask {
+                            guard !Task.isCancelled else { return (preset.id, nil) }
+                            let thumb = engine.render(
+                                image: sourceImage,
+                                recipe: preset.recipe,
+                                adjustments: .neutral
+                            )
+                            return (preset.id, thumb)
+                        }
+                    }
+
+                    var results: [String: UIImage] = [:]
+                    for await (presetID, image) in group {
+                        if let image {
+                            results[presetID] = image
+                        }
+                    }
+                    return results
+                }
+            }.value
+
+            guard !Task.isCancelled, let self, self.loadedPhoto?.id == targetPhotoID else {
+                return
+            }
+
+            var merged = self.presetThumbnails
+            for (presetID, image) in renderedBatch {
+                merged[presetID] = image
+            }
+            self.presetThumbnails = merged
+        }
     }
 
     private func schedulePreviewRender() {
@@ -148,6 +216,7 @@ final class PhotoEditorViewModel {
     private func handlePickerSelectionChange() {
         loadTask?.cancel()
         renderTask?.cancel()
+        thumbnailTask?.cancel()
 
         guard let item = selectedPickerItem else {
             isLoadingPhoto = false
@@ -175,6 +244,7 @@ final class PhotoEditorViewModel {
                 self.loadedPhoto = photo
                 self.renderedPreviewImage = nil
                 self.isLoadingPhoto = false
+                self.generatePresetThumbnails(for: photo)
                 self.schedulePreviewRender()
             } catch is CancellationError {
                 return
