@@ -123,17 +123,12 @@ struct EditorView: View {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(DarkroomTheme.accent)
-                    .frame(width: 7, height: 7)
-                Text("AmberRoll")
-                    .font(.system(size: 16, weight: .semibold, design: .default))
-                    .tracking(0.4)
-                    .foregroundStyle(DarkroomTheme.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
+            Text("AmberRoll")
+                .font(.system(size: 16, weight: .semibold, design: .default))
+                .tracking(0.4)
+                .foregroundStyle(DarkroomTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
 
             Spacer(minLength: 4)
 

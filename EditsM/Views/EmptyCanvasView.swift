@@ -94,17 +94,11 @@ struct EmptyCanvasView: View {
 
     private var floatingTopBar: some View {
         HStack {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(DarkroomTheme.accent)
-                    .frame(width: 7, height: 7)
-
-                Text("AmberRoll")
-                    .font(.system(size: 18, weight: .semibold, design: .default))
-                    .tracking(-0.2)
-                    .foregroundStyle(DarkroomTheme.textPrimary)
-            }
-            .shadow(color: .black.opacity(0.45), radius: 8, x: 0, y: 2)
+            Text("AmberRoll")
+                .font(.system(size: 18, weight: .semibold, design: .default))
+                .tracking(-0.2)
+                .foregroundStyle(DarkroomTheme.textPrimary)
+                .shadow(color: .black.opacity(0.45), radius: 8, x: 0, y: 2)
 
             Spacer()
 

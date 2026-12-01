@@ -75,10 +75,6 @@ struct OnboardingGuideView: View {
     private var topBar: some View {
         HStack {
             HStack(spacing: 8) {
-                Circle()
-                    .fill(DarkroomTheme.accent)
-                    .frame(width: 7, height: 7)
-
                 Text("AmberRoll")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(DarkroomTheme.textPrimary)
@@ -86,7 +82,6 @@ struct OnboardingGuideView: View {
                 Text("0\(currentPage + 1) / 0\(totalPages)")
                     .font(DarkroomTheme.monoBadgeFont)
                     .foregroundStyle(DarkroomTheme.textSecondary)
-                    .padding(.leading, 4)
             }
 
             Spacer()
