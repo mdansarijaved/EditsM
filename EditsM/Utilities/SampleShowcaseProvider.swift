@@ -11,9 +11,9 @@ struct ShowcaseFrame: Identifiable {
     var id: String { preset.id }
 }
 
-/// Generates and caches real Core Image-graded sample frames from the bundled
-/// `SamplePhoto` asset so both the landing filmstrip and onboarding guide show
-/// authentic AmberRoll film output without blocking the main thread.
+/// Generates and caches Retina-quality Core Image-graded sample frames from the bundled
+/// `SamplePhoto` asset so both the full-bleed landing hero and onboarding guide show
+/// authentic, sharp AmberRoll film output without blocking the main thread.
 @Observable
 final class SampleShowcaseProvider {
     static let shared = SampleShowcaseProvider()
@@ -23,21 +23,28 @@ final class SampleShowcaseProvider {
     private(set) var isLoaded = false
 
     private let featuredEntries: [(preset: FilmFilterPreset, frameNumber: String)] = [
-        (FilmFilterCatalog.portrait400, "14A"),
-        (FilmFilterCatalog.sun200, "15A"),
+        (FilmFilterCatalog.sun200, "14A"),
+        (FilmFilterCatalog.portrait400, "15A"),
         (FilmFilterCatalog.tungsten800T, "16A"),
         (FilmFilterCatalog.noir400, "17A")
     ]
 
     private var loadTask: Task<Void, Never>?
 
-    private init() {}
+    private init() {
+        // Seed immediate display image so the full-bleed landing hero never flashes blank.
+        self.originalImage = UIImage(named: "SamplePhoto")
+    }
 
     func loadIfNeeded(using engine: FilmFilterEngine = FilmFilterEngine()) {
         guard !isLoaded, loadTask == nil else { return }
 
         guard let sourceUIImage = UIImage(named: "SamplePhoto") else {
             return
+        }
+
+        if originalImage == nil {
+            originalImage = sourceUIImage
         }
 
         let entries = featuredEntries
@@ -48,8 +55,8 @@ final class SampleShowcaseProvider {
                     return nil
                 }
 
-                // Use a compact 640px proxy for silky 60fps scrolling on the hero filmstrip.
-                let baseImage = Self.downscale(loaded.previewImage, maxEdge: 640)
+                // Retina-sharp 1280px hero proxy for crisp edge-to-edge display on iPhone.
+                let baseImage = Self.downscale(loaded.previewImage, maxEdge: 1280)
 
                 let renderedMap = await withTaskGroup(
                     of: (String, UIImage?).self,
@@ -93,6 +100,13 @@ final class SampleShowcaseProvider {
             }
             self.loadTask = nil
         }
+    }
+
+    func image(for preset: FilmFilterPreset) -> UIImage? {
+        if preset.isOriginal {
+            return originalImage
+        }
+        return frames.first(where: { $0.preset.id == preset.id })?.image ?? originalImage
     }
 
     nonisolated private static func downscale(_ image: UIImage, maxEdge: CGFloat) -> UIImage {

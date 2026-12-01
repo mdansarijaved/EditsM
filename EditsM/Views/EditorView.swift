@@ -8,44 +8,47 @@ struct EditorView: View {
     var onShowGuide: (() -> Void)? = nil
 
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-
-            Divider()
-                .overlay(DarkroomTheme.border)
-
+        Group {
             if let loadedPhoto = viewModel.loadedPhoto,
                let previewImage = viewModel.displayedPreviewImage {
-                ZStack(alignment: .top) {
-                    CanvasPreviewView(
-                        image: previewImage,
-                        originalImage: loadedPhoto.previewImage,
-                        dimensionsLabel: loadedPhoto.formattedDimensions,
-                        activeStatusLabel: viewModel.canvasStatusBadge,
-                        hasActiveEdits: viewModel.hasActiveEdits,
-                        isLoading: viewModel.isLoadingPhoto
-                    )
+                VStack(spacing: 0) {
+                    topBar
 
-                    if let toast = viewModel.toastBanner {
-                        toastBannerView(toast)
-                            .padding(.top, 14)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                            .allowsHitTesting(false)
+                    Divider()
+                        .overlay(DarkroomTheme.border)
+
+                    ZStack(alignment: .top) {
+                        CanvasPreviewView(
+                            image: previewImage,
+                            originalImage: loadedPhoto.previewImage,
+                            dimensionsLabel: loadedPhoto.formattedDimensions,
+                            activeStatusLabel: viewModel.canvasStatusBadge,
+                            hasActiveEdits: viewModel.hasActiveEdits,
+                            isLoading: viewModel.isLoadingPhoto
+                        )
+
+                        if let toast = viewModel.toastBanner {
+                            toastBannerView(toast)
+                                .padding(.top, 14)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                                .allowsHitTesting(false)
+                        }
                     }
-                }
 
-                editorControlDeck
+                    editorControlDeck
+                }
+                .background(DarkroomTheme.canvasBackground.ignoresSafeArea())
             } else {
                 EmptyCanvasView(
                     selectedPickerItem: $viewModel.selectedPickerItem,
                     isLoading: viewModel.isLoadingPhoto,
+                    onShowGuide: onShowGuide,
                     onTrySample: { preset in
                         viewModel.loadSamplePhoto(startingPreset: preset)
                     }
                 )
             }
         }
-        .background(DarkroomTheme.canvasBackground.ignoresSafeArea())
         .sheet(
             item: $viewModel.activeShareItem,
             onDismiss: {

@@ -5,25 +5,40 @@ import UIKit
 struct EmptyCanvasView: View {
     @Binding var selectedPickerItem: PhotosPickerItem?
     let isLoading: Bool
+    let onShowGuide: (() -> Void)?
     let onTrySample: (FilmFilterPreset) -> Void
 
     @State private var showcase = SampleShowcaseProvider.shared
+    @State private var activePreset: FilmFilterPreset = FilmFilterCatalog.sun200
+
+    private let previewPresets: [FilmFilterPreset] = [
+        FilmFilterCatalog.sun200,
+        FilmFilterCatalog.portrait400,
+        FilmFilterCatalog.tungsten800T,
+        FilmFilterCatalog.noir400,
+        .original
+    ]
+
+    private var activeHeroImage: UIImage? {
+        showcase.image(for: activePreset)
+    }
 
     var body: some View {
         ZStack {
-            ambientDarkroomGlow
+            // Edge-to-edge full-bleed live film photograph + seamless darkroom scrims
+            heroBackgroundLayer
+                .ignoresSafeArea()
 
+            // Safe-area foreground with clear top-to-bottom visual rhythm
             VStack(spacing: 0) {
-                Spacer(minLength: 24)
+                floatingTopBar
+                    .padding(.top, 8)
 
-                filmStripShowcase
+                Spacer()
 
-                Spacer(minLength: 24)
-
-                actionDock
-                    .padding(.bottom, 26)
+                editorialBottomStage
+                    .padding(.bottom, 14)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
@@ -31,212 +46,251 @@ struct EmptyCanvasView: View {
         }
     }
 
-    // MARK: - Background Atmosphere
+    // MARK: - Full-Bleed Live Hero Canvas
 
-    private var ambientDarkroomGlow: some View {
-        ZStack {
-            DarkroomTheme.canvasBackground
+    private var heroBackgroundLayer: some View {
+        GeometryReader { proxy in
+            ZStack {
+                DarkroomTheme.canvasBackground
 
-            RadialGradient(
-                colors: [
-                    DarkroomTheme.accent.opacity(0.14),
-                    DarkroomTheme.accent.opacity(0.04),
-                    Color.clear
-                ],
-                center: UnitPoint(x: 0.5, y: 0.44),
-                startRadius: 20,
-                endRadius: 320
-            )
-            .ignoresSafeArea()
-        }
-        .allowsHitTesting(false)
-    }
-
-    // MARK: - Interactive 35mm Filmstrip Hero
-
-    private var filmStripShowcase: some View {
-        VStack(spacing: 0) {
-            filmEdgeRail(leadingMark: "AMBERROLL 400", trailingMark: "35MM · SAFETY FILM")
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    if showcase.frames.isEmpty {
-                        ForEach(0..<4, id: \.self) { index in
-                            placeholderFrame(index: index)
-                        }
-                    } else {
-                        ForEach(showcase.frames) { frame in
-                            Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                onTrySample(frame.preset)
-                            } label: {
-                                filmFrameCard(frame)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isLoading)
-                        }
-                    }
+                if let heroImage = activeHeroImage {
+                    Image(uiImage: heroImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                        .id("\(activePreset.id)_\(showcase.isLoaded)")
+                        .transition(.opacity)
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-            }
 
-            filmEdgeRail(leadingMark: "TAP ANY FRAME TO PREVIEW", trailingMark: "14A — 17A")
-        }
-        .background(Color(red: 0.032, green: 0.032, blue: 0.038))
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(DarkroomTheme.border)
-                .frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(DarkroomTheme.border)
-                .frame(height: 1)
+                // Subtle top scrim so status bar & floating brand read cleanly over bright skies
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [
+                            Color.black.opacity(0.62),
+                            Color.black.opacity(0.24),
+                            Color.clear
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: proxy.size.height * 0.24)
+
+                    Spacer()
+                }
+
+                // Continuous bottom darkroom fade melting the photo smoothly into the controls
+                VStack(spacing: 0) {
+                    Spacer()
+
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: DarkroomTheme.canvasBackground.opacity(0.45), location: 0.28),
+                            .init(color: DarkroomTheme.canvasBackground.opacity(0.88), location: 0.60),
+                            .init(color: DarkroomTheme.canvasBackground, location: 0.84),
+                            .init(color: DarkroomTheme.canvasBackground, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: proxy.size.height * 0.54)
+                }
+            }
+            .animation(.easeInOut(duration: 0.34), value: "\(activePreset.id)_\(showcase.isLoaded)")
         }
     }
 
-    private func filmEdgeRail(leadingMark: String, trailingMark: String) -> some View {
-        VStack(spacing: 7) {
-            HStack {
-                Text(leadingMark)
-                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                    .tracking(1.0)
-                    .foregroundStyle(DarkroomTheme.accent.opacity(0.75))
-                Spacer()
-                Text(trailingMark)
-                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                    .tracking(0.8)
-                    .foregroundStyle(DarkroomTheme.textSecondary.opacity(0.65))
+    // MARK: - Floating Top Bar
+
+    private var floatingTopBar: some View {
+        HStack {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(DarkroomTheme.accent)
+                    .frame(width: 8, height: 8)
+                    .shadow(color: DarkroomTheme.accent.opacity(0.65), radius: 6, x: 0, y: 0)
+
+                Text("AmberRoll")
+                    .font(.system(size: 18, weight: .semibold))
+                    .tracking(0.3)
+                    .foregroundStyle(DarkroomTheme.textPrimary)
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 8)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .environment(\.colorScheme, .dark)
+                    .overlay {
+                        Capsule(style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                    }
+            )
+
+            Spacer()
+
+            if let onShowGuide {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onShowGuide()
+                } label: {
+                    Image(systemName: "questionmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DarkroomTheme.textPrimary)
+                        .frame(width: 36, height: 36)
+                        .background(
+                            Circle()
+                                .fill(.ultraThinMaterial)
+                                .environment(\.colorScheme, .dark)
+                                .overlay {
+                                    Circle()
+                                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                                }
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open quick guide")
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    // MARK: - Editorial Bottom Stage
+
+    private var editorialBottomStage: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            // 1. Quiet live stock caption + crisp editorial title
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(Color(hex: activePreset.swatchHex))
+                        .frame(width: 7, height: 7)
+
+                    Text("\(activePreset.codeBadge) · \(activePreset.brandLine)")
+                        .font(DarkroomTheme.monoBadgeFont)
+                        .tracking(1.1)
+                        .foregroundStyle(DarkroomTheme.accent)
+                }
+                .animation(.easeOut(duration: 0.2), value: activePreset.id)
+
+                Text("Real film color,\neffortlessly.")
+                    .font(.system(size: 33, weight: .semibold, design: .serif))
+                    .lineSpacing(1)
+                    .foregroundStyle(DarkroomTheme.textPrimary)
             }
             .padding(.horizontal, 20)
 
-            HStack(spacing: 12) {
-                ForEach(0..<16, id: \.self) { _ in
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(Color.white.opacity(0.11))
-                        .frame(width: 12, height: 7)
+            // 2. Interactive live film-stock switcher pills
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(previewPresets) { preset in
+                        let isSelected = preset.id == activePreset.id
+                        Button {
+                            guard !isSelected else { return }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            activePreset = preset
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(Color(hex: preset.swatchHex))
+                                    .frame(width: 6, height: 6)
+
+                                Text(preset.name)
+                                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                                    .foregroundStyle(
+                                        isSelected ? DarkroomTheme.textPrimary : DarkroomTheme.textPrimary.opacity(0.72)
+                                    )
+                            }
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(
+                                        isSelected
+                                            ? DarkroomTheme.accent.opacity(0.24)
+                                            : Color.white.opacity(0.08)
+                                    )
+                                    .overlay {
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(
+                                                isSelected
+                                                    ? DarkroomTheme.accent.opacity(0.8)
+                                                    : Color.white.opacity(0.14),
+                                                lineWidth: 1
+                                            )
+                                    }
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(.horizontal, 20)
             }
-            .frame(maxWidth: .infinity)
-            .clipped()
-        }
-        .padding(.vertical, 8)
-    }
 
-    private func filmFrameCard(_ frame: ShowcaseFrame) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(frame.frameNumber)
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(DarkroomTheme.accent.opacity(0.85))
-                Spacer()
-                Text(frame.preset.codeBadge)
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(DarkroomTheme.textSecondary)
-            }
-            .padding(.horizontal, 2)
-
-            ZStack(alignment: .bottomLeading) {
-                Image(uiImage: frame.image)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 186, height: 248)
-                    .clipped()
-
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.74)],
-                    startPoint: .center,
-                    endPoint: .bottom
-                )
-                .frame(height: 76)
-
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(Color(hex: frame.preset.swatchHex))
-                        .frame(width: 6, height: 6)
-                    Text(frame.preset.name)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(DarkroomTheme.textPrimary)
-                    Spacer()
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(DarkroomTheme.accent)
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 11)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-            }
-        }
-        .frame(width: 186)
-    }
-
-    private func placeholderFrame(index: Int) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("\(14 + index)A")
-                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                .foregroundStyle(DarkroomTheme.accent.opacity(0.5))
-
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(DarkroomTheme.surface)
-                .frame(width: 186, height: 248)
-                .overlay {
-                    ProgressView()
-                        .tint(DarkroomTheme.accent)
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(DarkroomTheme.border, lineWidth: 1)
-                }
-        }
-        .frame(width: 186)
-    }
-
-    // MARK: - Bottom Action
-
-    private var actionDock: some View {
-        PhotosPicker(
-            selection: $selectedPickerItem,
-            matching: .images,
-            photoLibrary: .shared()
-        ) {
-            HStack(spacing: 8) {
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(DarkroomTheme.accentForeground)
-                } else {
-                    Image(systemName: "photo.badge.plus")
-                        .font(.system(size: 16, weight: .semibold))
-                }
-                Text(isLoading ? "Developing Photo…" : "Choose Photo")
-                    .font(.system(size: 16, weight: .semibold))
-            }
-            .foregroundStyle(DarkroomTheme.accentForeground)
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
-            .background(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(hex: 0xF3BE56),
-                                DarkroomTheme.accent
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+            // 3. Single balanced action row: primary Photo Picker + compact open-in-editor icon
+            HStack(spacing: 10) {
+                PhotosPicker(
+                    selection: $selectedPickerItem,
+                    matching: .images,
+                    photoLibrary: .shared()
+                ) {
+                    HStack(spacing: 8) {
+                        if isLoading {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(DarkroomTheme.accentForeground)
+                        } else {
+                            Image(systemName: "photo.badge.plus")
+                                .font(.system(size: 16, weight: .semibold))
+                        }
+                        Text(isLoading ? "Developing…" : "Choose Photo")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .foregroundStyle(DarkroomTheme.accentForeground)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 54)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(hex: 0xF5C463),
+                                        DarkroomTheme.accent
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .shadow(color: DarkroomTheme.accent.opacity(0.32), radius: 16, x: 0, y: 6)
                     )
-                    .shadow(color: DarkroomTheme.accent.opacity(0.28), radius: 14, x: 0, y: 6)
-            )
+                }
+                .disabled(isLoading)
+                .buttonStyle(.plain)
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onTrySample(activePreset)
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(DarkroomTheme.textPrimary)
+                        .frame(width: 54, height: 54)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(DarkroomTheme.surfaceElevated)
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                                }
+                        )
+                }
+                .disabled(isLoading)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open sample photo in editor")
+            }
+            .padding(.horizontal, 20)
         }
-        .disabled(isLoading)
-        .buttonStyle(.plain)
-        .padding(.horizontal, 20)
     }
 }
 
@@ -244,8 +298,8 @@ struct EmptyCanvasView: View {
     EmptyCanvasView(
         selectedPickerItem: .constant(nil),
         isLoading: false,
+        onShowGuide: {},
         onTrySample: { _ in }
     )
-    .background(DarkroomTheme.canvasBackground)
     .preferredColorScheme(.dark)
 }
