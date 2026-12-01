@@ -9,27 +9,18 @@ struct EmptyCanvasView: View {
     let onTrySample: (FilmFilterPreset) -> Void
 
     @State private var showcase = SampleShowcaseProvider.shared
-    @State private var activePreset: FilmFilterPreset = FilmFilterCatalog.sun200
 
-    private let previewPresets: [FilmFilterPreset] = [
-        FilmFilterCatalog.sun200,
-        FilmFilterCatalog.portrait400,
-        FilmFilterCatalog.tungsten800T,
-        FilmFilterCatalog.noir400,
-        .original
-    ]
+    private let featuredPreset: FilmFilterPreset = FilmFilterCatalog.sun200
 
-    private var activeHeroImage: UIImage? {
-        showcase.image(for: activePreset)
+    private var heroImage: UIImage? {
+        showcase.image(for: featuredPreset)
     }
 
     var body: some View {
         ZStack {
-            // Edge-to-edge full-bleed live film photograph + seamless darkroom scrims
             heroBackgroundLayer
                 .ignoresSafeArea()
 
-            // Safe-area foreground with clear top-to-bottom visual rhythm
             VStack(spacing: 0) {
                 floatingTopBar
                     .padding(.top, 8)
@@ -37,7 +28,7 @@ struct EmptyCanvasView: View {
                 Spacer()
 
                 editorialBottomStage
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 16)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -53,22 +44,21 @@ struct EmptyCanvasView: View {
             ZStack {
                 DarkroomTheme.canvasBackground
 
-                if let heroImage = activeHeroImage {
+                if let heroImage {
                     Image(uiImage: heroImage)
                         .resizable()
                         .scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
-                        .id("\(activePreset.id)_\(showcase.isLoaded)")
+                        .id(showcase.isLoaded)
                         .transition(.opacity)
                 }
 
-                // Subtle top scrim so status bar & floating brand read cleanly over bright skies
                 VStack(spacing: 0) {
                     LinearGradient(
                         colors: [
                             Color.black.opacity(0.62),
-                            Color.black.opacity(0.24),
+                            Color.black.opacity(0.22),
                             Color.clear
                         ],
                         startPoint: .top,
@@ -79,25 +69,24 @@ struct EmptyCanvasView: View {
                     Spacer()
                 }
 
-                // Continuous bottom darkroom fade melting the photo smoothly into the controls
                 VStack(spacing: 0) {
                     Spacer()
 
                     LinearGradient(
                         stops: [
                             .init(color: .clear, location: 0.0),
-                            .init(color: DarkroomTheme.canvasBackground.opacity(0.45), location: 0.28),
-                            .init(color: DarkroomTheme.canvasBackground.opacity(0.88), location: 0.60),
-                            .init(color: DarkroomTheme.canvasBackground, location: 0.84),
+                            .init(color: DarkroomTheme.canvasBackground.opacity(0.45), location: 0.30),
+                            .init(color: DarkroomTheme.canvasBackground.opacity(0.88), location: 0.64),
+                            .init(color: DarkroomTheme.canvasBackground, location: 0.88),
                             .init(color: DarkroomTheme.canvasBackground, location: 1.0)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: proxy.size.height * 0.54)
+                    .frame(height: proxy.size.height * 0.46)
                 }
             }
-            .animation(.easeInOut(duration: 0.34), value: "\(activePreset.id)_\(showcase.isLoaded)")
+            .animation(.easeInOut(duration: 0.34), value: showcase.isLoaded)
         }
     }
 
@@ -148,82 +137,30 @@ struct EmptyCanvasView: View {
     // MARK: - Editorial Bottom Stage
 
     private var editorialBottomStage: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            // 1. Native SF Pro live readout of the currently previewed film stock
+        VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(Color(hex: activePreset.swatchHex))
+                        .fill(Color(hex: featuredPreset.swatchHex))
                         .frame(width: 6, height: 6)
 
-                    Text("\(activePreset.codeBadge) · \(activePreset.brandLine)")
+                    Text("\(featuredPreset.codeBadge) · \(featuredPreset.brandLine)")
                         .font(DarkroomTheme.monoBadgeFont)
                         .tracking(0.9)
                         .foregroundStyle(DarkroomTheme.accent)
                 }
 
-                Text(activePreset.name)
+                Text(featuredPreset.name)
                     .font(.system(size: 32, weight: .bold, design: .default))
                     .tracking(-0.8)
                     .foregroundStyle(DarkroomTheme.textPrimary)
 
-                Text(activePreset.subtitle)
+                Text(featuredPreset.subtitle)
                     .font(.subheadline)
                     .foregroundStyle(DarkroomTheme.textPrimary.opacity(0.68))
             }
-            .id(activePreset.id)
-            .transition(.opacity)
-            .animation(.easeOut(duration: 0.2), value: activePreset.id)
             .padding(.horizontal, 20)
 
-            // 2. Interactive live film-stock switcher pills
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(previewPresets) { preset in
-                        let isSelected = preset.id == activePreset.id
-                        Button {
-                            guard !isSelected else { return }
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            activePreset = preset
-                        } label: {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(Color(hex: preset.swatchHex))
-                                    .frame(width: 6, height: 6)
-
-                                Text(preset.name)
-                                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                                    .foregroundStyle(
-                                        isSelected ? DarkroomTheme.textPrimary : DarkroomTheme.textPrimary.opacity(0.72)
-                                    )
-                            }
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 8)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(
-                                        isSelected
-                                            ? DarkroomTheme.accent.opacity(0.24)
-                                            : Color.white.opacity(0.08)
-                                    )
-                                    .overlay {
-                                        Capsule(style: .continuous)
-                                            .strokeBorder(
-                                                isSelected
-                                                    ? DarkroomTheme.accent.opacity(0.8)
-                                                    : Color.white.opacity(0.14),
-                                                lineWidth: 1
-                                            )
-                                    }
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 20)
-            }
-
-            // 3. Single balanced action row: primary Photo Picker + compact open-in-editor icon
             HStack(spacing: 10) {
                 PhotosPicker(
                     selection: $selectedPickerItem,
@@ -265,7 +202,7 @@ struct EmptyCanvasView: View {
 
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    onTrySample(activePreset)
+                    onTrySample(featuredPreset)
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 17, weight: .semibold))
