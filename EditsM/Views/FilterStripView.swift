@@ -10,12 +10,8 @@ struct FilterStripView: View {
     let onSelectPreset: (FilmFilterPreset) -> Void
 
     var body: some View {
-        VStack(spacing: 12) {
-            Divider()
-                .overlay(DarkroomTheme.border)
-
+        VStack(spacing: 10) {
             categoryBar
-                .padding(.top, 2)
 
             activePresetReadout
 
@@ -43,14 +39,17 @@ struct FilterStripView: View {
                 .onChange(of: selectedCategory) { _, _ in
                     if let firstID = presets.first?.id {
                         withAnimation(.easeOut(duration: 0.2)) {
-                            proxy.scrollTo(selectedPreset.matches(selectedCategory) ? selectedPreset.id : firstID, anchor: .center)
+                            proxy.scrollTo(
+                                selectedPreset.matches(selectedCategory) ? selectedPreset.id : firstID,
+                                anchor: .center
+                            )
                         }
                     }
                 }
             }
-            .padding(.bottom, 12)
         }
-        .background(DarkroomTheme.surface.ignoresSafeArea(edges: .bottom))
+        .padding(.top, 8)
+        .padding(.bottom, 6)
     }
 
     private var categoryBar: some View {
@@ -109,8 +108,7 @@ struct FilterStripView: View {
     }
 
     private func triggerSelectionHaptic() {
-        let generator = UIImpactFeedbackGenerator(style: .light)
-        generator.impactOccurred()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 }
 

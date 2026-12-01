@@ -1,5 +1,66 @@
 import Foundation
 
+nonisolated enum AdjustmentTool: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case exposure
+    case contrast
+    case warmth
+    case grain
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .exposure:
+            return "Exposure"
+        case .contrast:
+            return "Contrast"
+        case .warmth:
+            return "Warmth"
+        case .grain:
+            return "Grain"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .exposure:
+            return "sun.max"
+        case .contrast:
+            return "circle.lefthalf.filled"
+        case .warmth:
+            return "thermometer.medium"
+        case .grain:
+            return "sparkles"
+        }
+    }
+
+    var range: ClosedRange<Double> {
+        switch self {
+        case .exposure:
+            return -1.5...1.5
+        case .contrast:
+            return 0.8...1.25
+        case .warmth:
+            return -1.0...1.0
+        case .grain:
+            return -0.5...0.5
+        }
+    }
+
+    var defaultValue: Double {
+        switch self {
+        case .exposure:
+            return 0.0
+        case .contrast:
+            return 1.0
+        case .warmth:
+            return 0.0
+        case .grain:
+            return 0.0
+        }
+    }
+}
+
 /// User-controlled fine-tune overrides layered cleanly on top of the active film preset.
 nonisolated struct EditAdjustments: Hashable, Sendable {
     /// Blend strength of the selected film preset (`0.0...1.0`).
@@ -24,5 +85,71 @@ nonisolated struct EditAdjustments: Hashable, Sendable {
 
     var isDefault: Bool {
         abs(intensity - 1.0) < 0.001 && !hasUserAdjustments
+    }
+
+    var intensityPercentText: String {
+        "\(Int((intensity * 100).rounded()))%"
+    }
+
+    func value(for tool: AdjustmentTool) -> Double {
+        switch tool {
+        case .exposure:
+            return exposure
+        case .contrast:
+            return contrast
+        case .warmth:
+            return warmth
+        case .grain:
+            return grainOffset
+        }
+    }
+
+    mutating func setValue(_ newValue: Double, for tool: AdjustmentTool) {
+        let clamped = min(max(newValue, tool.range.lowerBound), tool.range.upperBound)
+        switch tool {
+        case .exposure:
+            exposure = clamped
+        case .contrast:
+            contrast = clamped
+        case .warmth:
+            warmth = clamped
+        case .grain:
+            grainOffset = clamped
+        }
+    }
+
+    func isModified(_ tool: AdjustmentTool) -> Bool {
+        abs(value(for: tool) - tool.defaultValue) > 0.005
+    }
+
+    mutating func reset(_ tool: AdjustmentTool) {
+        setValue(tool.defaultValue, for: tool)
+    }
+
+    mutating func resetFineTuneAdjustments() {
+        exposure = 0.0
+        contrast = 1.0
+        warmth = 0.0
+        grainOffset = 0.0
+    }
+
+    func formattedValue(for tool: AdjustmentTool) -> String {
+        switch tool {
+        case .exposure:
+            if abs(exposure) < 0.005 { return "0.00 EV" }
+            return String(format: "%+.2f EV", exposure)
+        case .contrast:
+            let deltaPercent = Int(((contrast - 1.0) * 400.0).rounded())
+            if deltaPercent == 0 { return "0" }
+            return String(format: "%+d", deltaPercent)
+        case .warmth:
+            let scaled = Int((warmth * 100.0).rounded())
+            if scaled == 0 { return "0" }
+            return String(format: "%+d", scaled)
+        case .grain:
+            let scaled = Int((grainOffset * 200.0).rounded())
+            if scaled == 0 { return "0" }
+            return String(format: "%+d", scaled)
+        }
     }
 }

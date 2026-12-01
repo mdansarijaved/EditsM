@@ -3,19 +3,41 @@ import UIKit
 
 struct CanvasPreviewView: View {
     let image: UIImage
+    let originalImage: UIImage
     let dimensionsLabel: String
-    let activePresetLabel: String?
+    let activeStatusLabel: String?
+    let hasActiveEdits: Bool
     let isLoading: Bool
+
+    @State private var isComparingOriginal = false
+
+    private var shownImage: UIImage {
+        (isComparingOriginal && hasActiveEdits) ? originalImage : image
+    }
 
     var body: some View {
         ZStack {
-            Image(uiImage: image)
+            Image(uiImage: shownImage)
                 .resizable()
                 .scaledToFit()
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .shadow(color: .black.opacity(0.45), radius: 18, x: 0, y: 10)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            guard hasActiveEdits, !isComparingOriginal else { return }
+                            isComparingOriginal = true
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        }
+                        .onEnded { _ in
+                            if isComparingOriginal {
+                                isComparingOriginal = false
+                            }
+                        }
+                )
 
             if isLoading {
                 ZStack {
@@ -34,12 +56,37 @@ struct CanvasPreviewView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) {
+            if isComparingOriginal && hasActiveEdits {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(DarkroomTheme.accent)
+                        .frame(width: 6, height: 6)
+                    Text("ORIGINAL")
+                        .font(DarkroomTheme.monoBadgeFont)
+                        .foregroundStyle(DarkroomTheme.textPrimary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.black.opacity(0.76))
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .strokeBorder(DarkroomTheme.border, lineWidth: 1)
+                        }
+                )
+                .padding(.top, 14)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .allowsHitTesting(false)
+            }
+        }
         .overlay(alignment: .bottom) {
             HStack {
-                if let activePresetLabel {
-                    Text(activePresetLabel)
+                if let activeStatusLabel {
+                    Text(isComparingOriginal ? "HOLDING ORIGINAL" : activeStatusLabel)
                         .font(DarkroomTheme.monoBadgeFont)
-                        .foregroundStyle(DarkroomTheme.accent)
+                        .foregroundStyle(isComparingOriginal ? DarkroomTheme.textPrimary : DarkroomTheme.accent)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
                         .background(
@@ -47,7 +94,10 @@ struct CanvasPreviewView: View {
                                 .fill(DarkroomTheme.surface.opacity(0.88))
                                 .overlay {
                                     Capsule(style: .continuous)
-                                        .strokeBorder(DarkroomTheme.accent.opacity(0.35), lineWidth: 1)
+                                        .strokeBorder(
+                                            isComparingOriginal ? DarkroomTheme.border : DarkroomTheme.accent.opacity(0.35),
+                                            lineWidth: 1
+                                        )
                                 }
                         )
                 }
@@ -70,6 +120,13 @@ struct CanvasPreviewView: View {
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 10)
+            .allowsHitTesting(false)
+        }
+        .animation(.easeOut(duration: 0.14), value: isComparingOriginal)
+        .onChange(of: hasActiveEdits) { _, isActive in
+            if !isActive {
+                isComparingOriginal = false
+            }
         }
     }
 }

@@ -4,6 +4,31 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
+enum EditorMode: String, CaseIterable, Identifiable {
+    case filters
+    case adjust
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .filters:
+            return "Filters"
+        case .adjust:
+            return "Adjust"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .filters:
+            return "film"
+        case .adjust:
+            return "slider.horizontal.3"
+        }
+    }
+}
+
 @Observable
 final class PhotoEditorViewModel {
     var selectedPickerItem: PhotosPickerItem? {
@@ -17,6 +42,8 @@ final class PhotoEditorViewModel {
     private(set) var renderedPreviewImage: UIImage?
     private(set) var selectedPreset: FilmFilterPreset = .original
     var selectedCategory: FilmCategory = .all
+    var activeMode: EditorMode = .filters
+    var selectedAdjustmentTool: AdjustmentTool = .exposure
     private(set) var presetThumbnails: [String: UIImage] = [:]
 
     var adjustments: EditAdjustments = .neutral {
@@ -32,7 +59,8 @@ final class PhotoEditorViewModel {
 
     private let filterEngine: FilmFilterEngine
     private var loadTask: Task<Void, Never>?
-    private var renderTask: Task<Void, Never>?
+    private var renderLoopTask: Task<Void, Never>?
+    private var needsAnotherRender = false
     private var thumbnailTask: Task<Void, Never>?
 
     init(filterEngine: FilmFilterEngine = FilmFilterEngine()) {
@@ -44,7 +72,8 @@ final class PhotoEditorViewModel {
     }
 
     var hasActiveEdits: Bool {
-        !selectedPreset.isOriginal || !adjustments.isDefault
+        let hasActiveFilter = !selectedPreset.isOriginal && adjustments.intensity > 0.001
+        return hasActiveFilter || adjustments.hasUserAdjustments
     }
 
     var visiblePresets: [FilmFilterPreset] {
@@ -55,6 +84,17 @@ final class PhotoEditorViewModel {
         renderedPreviewImage ?? loadedPhoto?.previewImage
     }
 
+    var canvasStatusBadge: String? {
+        if !selectedPreset.isOriginal {
+            let percent = Int((adjustments.intensity * 100).rounded())
+            if percent < 100 {
+                return "\(selectedPreset.name.uppercased()) · \(percent)%"
+            }
+            return selectedPreset.name.uppercased()
+        }
+        return adjustments.hasUserAdjustments ? "ADJUSTED" : nil
+    }
+
     func thumbnailImage(for preset: FilmFilterPreset) -> UIImage? {
         presetThumbnails[preset.id] ?? loadedPhoto?.thumbnailSourceImage
     }
@@ -62,6 +102,9 @@ final class PhotoEditorViewModel {
     func selectPreset(_ preset: FilmFilterPreset) {
         guard selectedPreset != preset else { return }
         selectedPreset = preset
+        if !preset.isOriginal && adjustments.intensity <= 0.001 {
+            adjustments.intensity = 1.0
+        }
         schedulePreviewRender()
     }
 
@@ -69,20 +112,29 @@ final class PhotoEditorViewModel {
         selectedCategory = category
     }
 
+    func resetIntensity() {
+        adjustments.intensity = 1.0
+    }
+
+    func resetAdjustment(_ tool: AdjustmentTool) {
+        adjustments.reset(tool)
+    }
+
+    func resetFineTuneAdjustments() {
+        adjustments.resetFineTuneAdjustments()
+    }
+
     func resetEdits() {
-        renderTask?.cancel()
-        renderTask = nil
+        cancelRenderLoop()
         selectedPreset = .original
         adjustments = .neutral
         renderedPreviewImage = nil
-        isRenderingPreview = false
     }
 
     func clearPhoto() {
         loadTask?.cancel()
         loadTask = nil
-        renderTask?.cancel()
-        renderTask = nil
+        cancelRenderLoop()
         thumbnailTask?.cancel()
         thumbnailTask = nil
         selectedPickerItem = nil
@@ -91,9 +143,10 @@ final class PhotoEditorViewModel {
         presetThumbnails = [:]
         selectedPreset = .original
         selectedCategory = .all
+        activeMode = .filters
+        selectedAdjustmentTool = .exposure
         adjustments = .neutral
         isLoadingPhoto = false
-        isRenderingPreview = false
         errorMessage = nil
     }
 
@@ -127,8 +180,6 @@ final class PhotoEditorViewModel {
 
     private func generatePresetThumbnails(for photo: LoadedPhoto) {
         thumbnailTask?.cancel()
-
-        // Seed Original immediately so the first frame renders without delay.
         presetThumbnails = [FilmFilterPreset.original.id: photo.thumbnailSourceImage]
 
         let targetPhotoID = photo.id
@@ -173,49 +224,74 @@ final class PhotoEditorViewModel {
         }
     }
 
+    /// Single-flight coalescing render loop so continuous slider dragging stays
+    /// responsive at GPU frame rate without starving or queueing stale renders.
     private func schedulePreviewRender() {
-        renderTask?.cancel()
-        renderTask = nil
-
-        guard let photo = loadedPhoto else {
+        guard loadedPhoto != nil else {
+            cancelRenderLoop()
             renderedPreviewImage = nil
-            isRenderingPreview = false
             return
         }
 
-        let recipe = selectedPreset.recipe
-        let currentAdjustments = adjustments
-
-        // Fast bypass when neither a film preset nor fine-tune adjustments alter the image.
-        let bypassRecipe = recipe.isIdentity || currentAdjustments.intensity <= 0.001
-        if bypassRecipe && !currentAdjustments.hasUserAdjustments {
+        let bypassRecipe = selectedPreset.recipe.isIdentity || adjustments.intensity <= 0.001
+        if bypassRecipe && !adjustments.hasUserAdjustments {
+            cancelRenderLoop()
             renderedPreviewImage = nil
-            isRenderingPreview = false
             return
         }
 
-        let sourceImage = photo.previewImage
-        let targetPhotoID = photo.id
-        let engine = filterEngine
+        needsAnotherRender = true
+        guard renderLoopTask == nil else { return }
+
         isRenderingPreview = true
+        let engine = filterEngine
 
-        renderTask = Task { [weak self] in
-            let output = await Task.detached(priority: .userInitiated) {
-                engine.render(image: sourceImage, recipe: recipe, adjustments: currentAdjustments)
-            }.value
+        renderLoopTask = Task { [weak self] in
+            while let self, !Task.isCancelled, self.needsAnotherRender {
+                self.needsAnotherRender = false
 
-            guard !Task.isCancelled, let self, self.loadedPhoto?.id == targetPhotoID else {
-                return
+                guard let photo = self.loadedPhoto else {
+                    self.renderedPreviewImage = nil
+                    break
+                }
+
+                let targetPhotoID = photo.id
+                let sourceImage = photo.previewImage
+                let recipe = self.selectedPreset.recipe
+                let currentAdjustments = self.adjustments
+
+                let bypass = recipe.isIdentity || currentAdjustments.intensity <= 0.001
+                if bypass && !currentAdjustments.hasUserAdjustments {
+                    self.renderedPreviewImage = nil
+                    continue
+                }
+
+                let output = await Task.detached(priority: .userInitiated) {
+                    engine.render(image: sourceImage, recipe: recipe, adjustments: currentAdjustments)
+                }.value
+
+                guard !Task.isCancelled, self.loadedPhoto?.id == targetPhotoID else {
+                    break
+                }
+
+                self.renderedPreviewImage = output
             }
 
-            self.renderedPreviewImage = output
-            self.isRenderingPreview = false
+            self?.isRenderingPreview = false
+            self?.renderLoopTask = nil
         }
+    }
+
+    private func cancelRenderLoop() {
+        needsAnotherRender = false
+        renderLoopTask?.cancel()
+        renderLoopTask = nil
+        isRenderingPreview = false
     }
 
     private func handlePickerSelectionChange() {
         loadTask?.cancel()
-        renderTask?.cancel()
+        cancelRenderLoop()
         thumbnailTask?.cancel()
 
         guard let item = selectedPickerItem else {
