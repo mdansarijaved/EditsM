@@ -132,18 +132,13 @@ nonisolated enum VideoLoader {
                 return
             }
 
-            // Shift random grain coordinates per video frame using coprime strides so grain
-            // shimmers organically like real 35mm motion-picture stock instead of staying static.
-            let timeSeconds = request.compositionTime.isNumeric ? request.compositionTime.seconds : 0
-            let frameTick = floor(timeSeconds * 60.0)
-            let seedX = (frameTick * 137.0).truncatingRemainder(dividingBy: 4096.0)
-            let seedY = (frameTick * 293.0).truncatingRemainder(dividingBy: 4096.0)
-
+            let seedOffset = FilmFilterEngine.cinemaGrainSeedOffset(for: request.compositionTime)
             let output = engine.applyPipeline(
                 to: source,
                 recipe: snapshot.recipe,
                 adjustments: snapshot.adjustments,
-                grainSeedOffset: CGPoint(x: seedX, y: seedY)
+                grainSeedOffset: seedOffset,
+                isVideo: true
             )
             request.finish(with: output, context: engine.ciContext)
         }

@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import CoreMedia
 import Foundation
 import Metal
 import UIKit
@@ -63,13 +64,24 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         return UIImage(cgImage: cgImage, scale: 1.0, orientation: .up)
     }
 
+    /// Computes a deterministic 24fps cinema-cadence grain offset from a video frame's timestamp
+    /// so motion-picture grain breathes at authentic 35mm film cadence instead of shaky 60Hz jitter.
+    static func cinemaGrainSeedOffset(for time: CMTime) -> CGPoint {
+        let timeSeconds = time.isNumeric ? max(0, time.seconds) : 0
+        let cinemaFrame = floor(timeSeconds * 24.0)
+        let seedX = (cinemaFrame * 137.0).truncatingRemainder(dividingBy: 4096.0)
+        let seedY = (cinemaFrame * 293.0).truncatingRemainder(dividingBy: 4096.0)
+        return CGPoint(x: seedX, y: seedY)
+    }
+
     /// Builds the composable Core Image filter graph for a film recipe and user adjustments.
-    /// Pass a changing `grainSeedOffset` per video frame for living 35mm motion-picture grain.
+    /// Pass a 24fps `grainSeedOffset` and `isVideo: true` for calm, authentic 35mm motion-picture grain.
     func applyPipeline(
         to inputImage: CIImage,
         recipe: FilmRecipe,
         adjustments: EditAdjustments,
-        grainSeedOffset: CGPoint = .zero
+        grainSeedOffset: CGPoint = .zero,
+        isVideo: Bool = false
     ) -> CIImage {
         let extent = inputImage.extent
         guard !extent.isEmpty else { return inputImage }
@@ -109,13 +121,16 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
             )
         }
 
-        // 3. Apply resolution-independent organic film grain last so contrast doesn't crush it.
-        let effectiveGrain = min(max(recipe.grainAmount * clampedIntensity + adjustments.grainOffset, 0.0), 1.0)
+        // 3. Apply perceptual dual-octave silver-halide grain last so contrast doesn't crush it.
+        let rawGrain = min(max(recipe.grainAmount * clampedIntensity + adjustments.grainOffset, 0.0), 1.0)
+        // Temporal motion amplifies perceived grain; calibrate video gently so it stays velvety, never shaky.
+        let effectiveGrain = isVideo ? rawGrain * 0.72 : rawGrain
         if effectiveGrain > 0.001 {
             current = applyFilmGrain(
                 to: current,
                 amount: effectiveGrain,
                 grainSize: recipe.grainSize,
+                isMonochrome: recipe.isMonochrome && clampedIntensity > 0.5,
                 extent: extent,
                 seedOffset: grainSeedOffset
             )
@@ -357,70 +372,130 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         return screenBlend.outputImage?.cropped(to: extent) ?? image
     }
 
-    /// Generates neutral-centered bell-curve silver-halide grain scaled to the image's resolution
-    /// so thumbnails, previews, video frames, and full-res exports exhibit matching perceived grain texture.
+    /// Generates authentic dual-octave silver-halide film grain blended in perceptual sRGB space:
+    /// - Fine optically rounded halide crystals + larger soft organic emulsion clumps
+    /// - Natural midtone response that tapers smoothly in deep shadows and bright highlights (no shaky shadow static)
+    /// - Subtle dye-cloud micro-chroma on color films, pure monochrome silver on B&W stocks
     private func applyFilmGrain(
         to image: CIImage,
         amount: Double,
         grainSize: Double,
+        isMonochrome: Bool,
         extent: CGRect,
         seedOffset: CGPoint = .zero
     ) -> CIImage {
         let randomGenerator = CIFilter.randomGenerator()
-        guard var rawNoise = randomGenerator.outputImage else {
+        guard let rawNoise = randomGenerator.outputImage else {
             return image
         }
 
-        if seedOffset != .zero {
-            rawNoise = rawNoise.transformed(
-                by: CGAffineTransform(translationX: seedOffset.x, y: seedOffset.y)
-            )
+        // Blend in perceptual sRGB so Soft Light naturally peaks in midtones and rolls off
+        // cleanly in shadows and highlights instead of amplifying dark linear noise.
+        let toSRGB = CIFilter.linearToSRGBToneCurve()
+        toSRGB.inputImage = image
+        guard let srgbImage = toSRGB.outputImage else {
+            return image
         }
 
         let longestEdge = max(extent.width, extent.height)
-        let particleScale = max(1.0, (longestEdge / 1400.0) * max(0.55, grainSize))
+        let baseScale = max(1.0, longestEdge / 1200.0) * max(0.65, grainSize)
+        let clampedAmount = min(max(amount, 0.0), 1.0)
+        let shaped = pow(clampedAmount, 1.15)
+        let chroma = isMonochrome ? 0.0 : 0.14
 
-        // `CIRandomGenerator` emits random alpha values in [0, 1]. Force alpha = 1.0 before
-        // `CIColorMatrix` so Core Image's internal unpremultiplication never divides RGB by tiny alphas.
-        let noiseExtent = CGRect(
-            x: floor(extent.minX / particleScale) - 1,
-            y: floor(extent.minY / particleScale) - 1,
-            width: ceil(extent.width / particleScale) + 2,
-            height: ceil(extent.height / particleScale) + 2
+        // Octave 1: Fine optically softened silver-halide crystals
+        let fineScale = max(1.18, baseScale * 1.18)
+        let fineGrain = makeGrainOctave(
+            rawNoise: rawNoise,
+            extent: extent,
+            scale: fineScale,
+            blurRadius: Float(0.42 * fineScale),
+            spread: min(0.98, shaped * 0.88),
+            chromaAmount: chroma,
+            offset: seedOffset
         )
-        let opaqueNoise = rawNoise
+
+        // Octave 2: Soft organic emulsion clumps for genuine 35mm chemical depth
+        let clumpScale = max(2.25, baseScale * 2.35)
+        let clumpOffset = CGPoint(x: seedOffset.x + 719.0, y: seedOffset.y + 1237.0)
+        let clumpGrain = makeGrainOctave(
+            rawNoise: rawNoise,
+            extent: extent,
+            scale: clumpScale,
+            blurRadius: Float(0.78 * clumpScale),
+            spread: min(0.68, shaped * 0.46),
+            chromaAmount: chroma * 0.75,
+            offset: clumpOffset
+        )
+
+        let fineBlend = CIFilter.softLightBlendMode()
+        fineBlend.inputImage = fineGrain
+        fineBlend.backgroundImage = srgbImage
+        let afterFine = fineBlend.outputImage?.cropped(to: extent) ?? srgbImage
+
+        let clumpBlend = CIFilter.softLightBlendMode()
+        clumpBlend.inputImage = clumpGrain
+        clumpBlend.backgroundImage = afterFine
+        let afterClump = clumpBlend.outputImage?.cropped(to: extent) ?? afterFine
+
+        let toLinear = CIFilter.sRGBToneCurveToLinear()
+        toLinear.inputImage = afterClump
+        return (toLinear.outputImage ?? image).cropped(to: extent)
+    }
+
+    private func makeGrainOctave(
+        rawNoise: CIImage,
+        extent: CGRect,
+        scale: CGFloat,
+        blurRadius: Float,
+        spread: Double,
+        chromaAmount: Double,
+        offset: CGPoint
+    ) -> CIImage {
+        let shifted = offset == .zero
+            ? rawNoise
+            : rawNoise.transformed(by: CGAffineTransform(translationX: offset.x, y: offset.y))
+
+        // Pad bounds slightly to avoid edge artifacts during optical Gaussian rounding.
+        let noiseExtent = CGRect(
+            x: floor(extent.minX / scale) - 4,
+            y: floor(extent.minY / scale) - 4,
+            width: ceil(extent.width / scale) + 8,
+            height: ceil(extent.height / scale) + 8
+        )
+
+        // Force alpha = 1.0 before `CIColorMatrix` so Core Image never unpremultiplies by tiny random alphas.
+        let opaqueNoise = shifted
             .cropped(to: noiseExtent)
             .settingAlphaOne(in: noiseExtent)
 
-        // Average all 3 independent RGB noise channels for an organic bell-shaped distribution
-        // centered strictly at 0.5 linear gray so `CISoftLightBlendMode` preserves average brightness.
-        let spread = min(max(amount, 0.0), 1.0) * 0.55
-        let channelWeight = spread / 3.0
+        let c = min(max(chromaAmount, 0.0), 0.30)
+        let monoW = (1.0 - c) / 3.0
+        let diagW = (monoW + c) * spread
+        let offW = monoW * spread
         let neutralBias = 0.5 * (1.0 - spread)
 
-        let monoNoiseFilter = CIFilter.colorMatrix()
-        monoNoiseFilter.inputImage = opaqueNoise
-        let monoVector = CIVector(x: channelWeight, y: channelWeight, z: channelWeight, w: 0)
-        monoNoiseFilter.rVector = monoVector
-        monoNoiseFilter.gVector = monoVector
-        monoNoiseFilter.bVector = monoVector
-        monoNoiseFilter.aVector = CIVector(x: 0, y: 0, z: 0, w: 0)
-        monoNoiseFilter.biasVector = CIVector(x: neutralBias, y: neutralBias, z: neutralBias, w: 1)
+        let matrix = CIFilter.colorMatrix()
+        matrix.inputImage = opaqueNoise
+        matrix.rVector = CIVector(x: diagW, y: offW, z: offW, w: 0)
+        matrix.gVector = CIVector(x: offW, y: diagW, z: offW, w: 0)
+        matrix.bVector = CIVector(x: offW, y: offW, z: diagW, w: 0)
+        matrix.aVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+        matrix.biasVector = CIVector(x: neutralBias, y: neutralBias, z: neutralBias, w: 1)
 
-        guard var grainImage = monoNoiseFilter.outputImage else {
-            return image
+        var grainImage = matrix.outputImage ?? opaqueNoise
+        if scale > 1.001 {
+            grainImage = grainImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
 
-        if particleScale > 1.01 {
-            grainImage = grainImage.transformed(by: CGAffineTransform(scaleX: particleScale, y: particleScale))
+        if blurRadius > 0.05 {
+            let blur = CIFilter.gaussianBlur()
+            blur.inputImage = grainImage.clampedToExtent()
+            blur.radius = blurRadius
+            grainImage = blur.outputImage ?? grainImage
         }
 
-        let croppedGrain = grainImage.cropped(to: extent)
-
-        let softLight = CIFilter.softLightBlendMode()
-        softLight.inputImage = croppedGrain
-        softLight.backgroundImage = image
-        return softLight.outputImage?.cropped(to: extent) ?? image
+        return grainImage.cropped(to: extent)
     }
 
     private func applyVignette(to image: CIImage, intensity: Double, radius: Double) -> CIImage {
