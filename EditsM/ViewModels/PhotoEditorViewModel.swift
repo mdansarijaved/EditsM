@@ -1,8 +1,11 @@
+import AVFoundation
+import CoreMedia
 import Foundation
 import Observation
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 enum EditorMode: String, CaseIterable, Identifiable {
     case filters
@@ -45,6 +48,11 @@ final class PhotoEditorViewModel {
     }
 
     private(set) var loadedPhoto: LoadedPhoto?
+    private(set) var loadedVideo: LoadedVideo?
+    private(set) var videoPlayer: AVPlayer?
+    private(set) var isPlayingVideo = false
+    private(set) var isVideoMuted = false
+
     private(set) var renderedPreviewImage: UIImage?
     private(set) var selectedPreset: FilmFilterPreset = .original
     var selectedCategory: FilmCategory = .all
@@ -55,7 +63,7 @@ final class PhotoEditorViewModel {
     var adjustments: EditAdjustments = .neutral {
         didSet {
             guard adjustments != oldValue else { return }
-            schedulePreviewRender()
+            handleEditsChanged()
         }
     }
 
@@ -68,6 +76,10 @@ final class PhotoEditorViewModel {
     var errorMessage: String?
 
     private let filterEngine: FilmFilterEngine
+    private let videoFilterState = VideoFilterState()
+    private var activeVideoComposition: AVVideoComposition?
+    private var videoLoopObserver: NSObjectProtocol?
+
     private var loadTask: Task<Void, Never>?
     private var renderLoopTask: Task<Void, Never>?
     private var needsAnotherRender = false
@@ -81,6 +93,14 @@ final class PhotoEditorViewModel {
 
     var hasPhoto: Bool {
         loadedPhoto != nil
+    }
+
+    var hasVideo: Bool {
+        loadedVideo != nil
+    }
+
+    var hasMedia: Bool {
+        loadedPhoto != nil || loadedVideo != nil
     }
 
     var hasActiveEdits: Bool {
@@ -108,7 +128,9 @@ final class PhotoEditorViewModel {
     }
 
     func thumbnailImage(for preset: FilmFilterPreset) -> UIImage? {
-        presetThumbnails[preset.id] ?? loadedPhoto?.thumbnailSourceImage
+        presetThumbnails[preset.id]
+            ?? loadedPhoto?.thumbnailSourceImage
+            ?? loadedVideo?.thumbnailSourceImage
     }
 
     func selectPreset(_ preset: FilmFilterPreset) {
@@ -118,7 +140,7 @@ final class PhotoEditorViewModel {
         if !preset.isOriginal && adjustments.intensity <= 0.001 {
             adjustments.intensity = 1.0
         }
-        schedulePreviewRender()
+        handleEditsChanged()
     }
 
     func selectCategory(_ category: FilmCategory) {
@@ -158,9 +180,10 @@ final class PhotoEditorViewModel {
         selectedPreset = .original
         adjustments = .neutral
         renderedPreviewImage = nil
+        syncVideoFilterState(forcePausedRefresh: true)
     }
 
-    func clearPhoto() {
+    func clearMedia() {
         loadTask?.cancel()
         loadTask = nil
         cancelRenderLoop()
@@ -168,6 +191,7 @@ final class PhotoEditorViewModel {
         thumbnailTask = nil
         toastTask?.cancel()
         toastTask = nil
+        teardownVideoPlayer()
         cleanupPendingShareFile()
         selectedPickerItem = nil
         loadedPhoto = nil
@@ -189,6 +213,33 @@ final class PhotoEditorViewModel {
     func dismissError() {
         errorMessage = nil
     }
+
+    // MARK: - Video Playback Controls
+
+    func toggleVideoPlayback() {
+        guard let player = videoPlayer else { return }
+        if isPlayingVideo {
+            player.pause()
+            isPlayingVideo = false
+        } else {
+            player.play()
+            isPlayingVideo = true
+        }
+    }
+
+    func toggleVideoMute() {
+        isVideoMuted.toggle()
+        videoPlayer?.isMuted = isVideoMuted
+    }
+
+    func setVideoComparingOriginal(_ comparing: Bool) {
+        videoFilterState.setComparingOriginal(comparing)
+        if !isPlayingVideo {
+            refreshPausedVideoFrame()
+        }
+    }
+
+    // MARK: - Sample Photo
 
     /// Loads the bundled editorial sample photograph so users can test film stocks immediately.
     func loadSamplePhoto(startingPreset: FilmFilterPreset = FilmFilterCatalog.portrait400) {
@@ -217,12 +268,13 @@ final class PhotoEditorViewModel {
                 try Task.checkCancellation()
 
                 guard let self else { return }
+                self.teardownVideoPlayer()
                 self.loadedPhoto = photo
                 self.renderedPreviewImage = nil
                 self.selectedPreset = startingPreset
                 self.adjustments = .neutral
                 self.isLoadingPhoto = false
-                self.generatePresetThumbnails(for: photo)
+                self.generatePresetThumbnails(forID: photo.id, sourceImage: photo.thumbnailSourceImage)
                 self.schedulePreviewRender()
             } catch is CancellationError {
                 return
@@ -236,7 +288,14 @@ final class PhotoEditorViewModel {
     // MARK: - Full-Resolution Export
 
     func saveToPhotoLibrary() async {
-        guard !isExporting, loadedPhoto != nil else { return }
+        guard !isExporting else { return }
+
+        if hasVideo {
+            showToast(message: "Video export coming in next step", systemImage: "film")
+            return
+        }
+
+        guard loadedPhoto != nil else { return }
         isExporting = true
         defer { isExporting = false }
 
@@ -255,7 +314,14 @@ final class PhotoEditorViewModel {
     }
 
     func prepareShareExport() async {
-        guard !isExporting, loadedPhoto != nil else { return }
+        guard !isExporting else { return }
+
+        if hasVideo {
+            showToast(message: "Video export coming in next step", systemImage: "film")
+            return
+        }
+
+        guard loadedPhoto != nil else { return }
         isExporting = true
         defer { isExporting = false }
 
@@ -345,22 +411,65 @@ final class PhotoEditorViewModel {
         }
     }
 
-    // MARK: - Thumbnails & Preview Rendering
+    // MARK: - Edit Synchronization & Preview Rendering
 
-    /// Renders a lightweight thumbnail preview for any film preset off the main actor.
-    func renderPresetThumbnail(for preset: FilmFilterPreset, sourceImage: UIImage) async -> UIImage? {
-        let engine = filterEngine
-        return await Task.detached(priority: .utility) {
-            engine.render(image: sourceImage, recipe: preset.recipe, adjustments: .neutral)
-        }.value
+    private func handleEditsChanged() {
+        if loadedVideo != nil {
+            syncVideoFilterState(forcePausedRefresh: true)
+        } else {
+            schedulePreviewRender()
+        }
     }
 
-    private func generatePresetThumbnails(for photo: LoadedPhoto) {
-        thumbnailTask?.cancel()
-        presetThumbnails = [FilmFilterPreset.original.id: photo.thumbnailSourceImage]
+    private func syncVideoFilterState(forcePausedRefresh: Bool) {
+        videoFilterState.update(recipe: selectedPreset.recipe, adjustments: adjustments)
+        if forcePausedRefresh && !isPlayingVideo {
+            refreshPausedVideoFrame()
+        }
+    }
 
-        let targetPhotoID = photo.id
-        let sourceImage = photo.thumbnailSourceImage
+    private func refreshPausedVideoFrame() {
+        guard let player = videoPlayer,
+              let item = player.currentItem,
+              let composition = activeVideoComposition else {
+            return
+        }
+        // Re-assigning the videoComposition when paused forces AVPlayer to immediately
+        // re-evaluate the Core Image handler for the current frame without audio hitching.
+        item.videoComposition = composition
+        let current = player.currentTime()
+        if current.isNumeric {
+            player.seek(to: current, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+    }
+
+    private func teardownVideoPlayer() {
+        if let observer = videoLoopObserver {
+            NotificationCenter.default.removeObserver(observer)
+            videoLoopObserver = nil
+        }
+
+        videoPlayer?.pause()
+        videoPlayer?.replaceCurrentItem(with: nil)
+        videoPlayer = nil
+        activeVideoComposition = nil
+        isPlayingVideo = false
+        videoFilterState.reset()
+
+        if let oldVideoURL = loadedVideo?.url {
+            loadedVideo = nil
+            Task.detached(priority: .utility) {
+                VideoLoader.removeTemporaryVideo(at: oldVideoURL)
+            }
+        }
+    }
+
+    // MARK: - Thumbnails & Photo Preview Loop
+
+    private func generatePresetThumbnails(forID mediaID: UUID, sourceImage: UIImage) {
+        thumbnailTask?.cancel()
+        presetThumbnails = [FilmFilterPreset.original.id: sourceImage]
+
         let presetsToRender = FilmFilterCatalog.allPresets.filter { !$0.isOriginal }
         let engine = filterEngine
 
@@ -389,9 +498,9 @@ final class PhotoEditorViewModel {
                 }
             }.value
 
-            guard !Task.isCancelled, let self, self.loadedPhoto?.id == targetPhotoID else {
-                return
-            }
+            guard !Task.isCancelled, let self else { return }
+            let activeMediaID = self.loadedPhoto?.id ?? self.loadedVideo?.id
+            guard activeMediaID == mediaID else { return }
 
             var merged = self.presetThumbnails
             for (presetID, image) in renderedBatch {
@@ -466,6 +575,8 @@ final class PhotoEditorViewModel {
         isRenderingPreview = false
     }
 
+    // MARK: - PhotosPicker Import (Photos & Videos)
+
     private func handlePickerSelectionChange() {
         loadTask?.cancel()
         cancelRenderLoop()
@@ -479,32 +590,104 @@ final class PhotoEditorViewModel {
         isLoadingPhoto = true
         errorMessage = nil
 
+        let isVideoItem = item.supportedContentTypes.contains(where: {
+            $0.conforms(to: .movie) || $0.conforms(to: .video)
+        }) && !item.supportedContentTypes.contains(where: {
+            $0.conforms(to: .image)
+        })
+
         loadTask = Task { [weak self] in
             do {
-                guard let data = try await item.loadTransferable(type: Data.self) else {
-                    throw ImageLoaderError.unreadableImageData
+                if isVideoItem {
+                    try await self?.importVideo(from: item)
+                } else {
+                    try await self?.importPhoto(from: item)
                 }
-
-                try Task.checkCancellation()
-
-                let photo = try await Task.detached(priority: .userInitiated) {
-                    try ImageLoader.loadPhoto(from: data)
-                }.value
-
-                try Task.checkCancellation()
-
-                guard let self else { return }
-                self.loadedPhoto = photo
-                self.renderedPreviewImage = nil
-                self.isLoadingPhoto = false
-                self.generatePresetThumbnails(for: photo)
-                self.schedulePreviewRender()
             } catch is CancellationError {
                 return
             } catch {
                 self?.isLoadingPhoto = false
                 self?.errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func importPhoto(from item: PhotosPickerItem) async throws {
+        guard let data = try await item.loadTransferable(type: Data.self) else {
+            throw ImageLoaderError.unreadableImageData
+        }
+
+        try Task.checkCancellation()
+
+        let photo = try await Task.detached(priority: .userInitiated) {
+            try ImageLoader.loadPhoto(from: data)
+        }.value
+
+        try Task.checkCancellation()
+
+        teardownVideoPlayer()
+        loadedPhoto = photo
+        renderedPreviewImage = nil
+        isLoadingPhoto = false
+        generatePresetThumbnails(forID: photo.id, sourceImage: photo.thumbnailSourceImage)
+        schedulePreviewRender()
+    }
+
+    private func importVideo(from item: PhotosPickerItem) async throws {
+        guard let importedMovie = try await item.loadTransferable(type: ImportedMovie.self) else {
+            throw VideoLoaderError.unreadableVideo
+        }
+
+        do {
+            try Task.checkCancellation()
+
+            let loaded = try await VideoLoader.loadVideo(from: importedMovie.url)
+            try Task.checkCancellation()
+
+            let asset = AVURLAsset(url: loaded.url)
+            let composition = try await VideoLoader.makeLiveVideoComposition(
+                for: asset,
+                engine: filterEngine,
+                filterState: videoFilterState
+            )
+            try Task.checkCancellation()
+
+            teardownVideoPlayer()
+            loadedPhoto = nil
+            renderedPreviewImage = nil
+            loadedVideo = loaded
+            activeVideoComposition = composition
+
+            videoFilterState.update(recipe: selectedPreset.recipe, adjustments: adjustments)
+            videoFilterState.setComparingOriginal(false)
+
+            let playerItem = AVPlayerItem(asset: asset)
+            playerItem.videoComposition = composition
+
+            let player = AVPlayer(playerItem: playerItem)
+            player.isMuted = isVideoMuted
+            player.actionAtItemEnd = .none
+
+            videoLoopObserver = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemDidPlayToEndTime,
+                object: playerItem,
+                queue: .main
+            ) { [weak player] _ in
+                Task { @MainActor in
+                    player?.seek(to: .zero)
+                    player?.play()
+                }
+            }
+
+            videoPlayer = player
+            isLoadingPhoto = false
+            player.play()
+            isPlayingVideo = true
+
+            generatePresetThumbnails(forID: loaded.id, sourceImage: loaded.thumbnailSourceImage)
+        } catch {
+            VideoLoader.removeTemporaryVideo(at: importedMovie.url)
+            throw error
         }
     }
 }

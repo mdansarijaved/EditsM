@@ -538,7 +538,7 @@ struct EmptyCanvasView: View {
             HStack(spacing: 10) {
                 PhotosPicker(
                     selection: $selectedPickerItem,
-                    matching: .images,
+                    matching: .any(of: [.images, .videos]),
                     photoLibrary: .shared()
                 ) {
                     HStack(spacing: 8) {
@@ -550,7 +550,7 @@ struct EmptyCanvasView: View {
                             Image(systemName: "photo.badge.plus")
                                 .font(.system(size: 16, weight: .semibold))
                         }
-                        Text(isLoading ? "Developing…" : "Choose Photo")
+                        Text(isLoading ? "Developing…" : "Choose Photo or Video")
                             .font(.system(size: 16, weight: .semibold))
                     }
                     .foregroundStyle(DarkroomTheme.accentForeground)

@@ -9,8 +9,7 @@ struct EditorView: View {
 
     var body: some View {
         Group {
-            if let loadedPhoto = viewModel.loadedPhoto,
-               let previewImage = viewModel.displayedPreviewImage {
+            if viewModel.hasMedia {
                 VStack(spacing: 0) {
                     topBar
 
@@ -18,14 +17,31 @@ struct EditorView: View {
                         .overlay(DarkroomTheme.border)
 
                     ZStack(alignment: .top) {
-                        CanvasPreviewView(
-                            image: previewImage,
-                            originalImage: loadedPhoto.previewImage,
-                            dimensionsLabel: loadedPhoto.formattedDimensions,
-                            activeStatusLabel: viewModel.canvasStatusBadge,
-                            hasActiveEdits: viewModel.hasActiveEdits,
-                            isLoading: viewModel.isLoadingPhoto
-                        )
+                        if let loadedVideo = viewModel.loadedVideo,
+                           let player = viewModel.videoPlayer {
+                            VideoCanvasPreviewView(
+                                player: player,
+                                video: loadedVideo,
+                                activeStatusLabel: viewModel.canvasStatusBadge,
+                                hasActiveEdits: viewModel.hasActiveEdits,
+                                isPlaying: viewModel.isPlayingVideo,
+                                isMuted: viewModel.isVideoMuted,
+                                isLoading: viewModel.isLoadingPhoto,
+                                onTogglePlay: { viewModel.toggleVideoPlayback() },
+                                onToggleMute: { viewModel.toggleVideoMute() },
+                                onSetComparingOriginal: { viewModel.setVideoComparingOriginal($0) }
+                            )
+                        } else if let loadedPhoto = viewModel.loadedPhoto,
+                                  let previewImage = viewModel.displayedPreviewImage {
+                            CanvasPreviewView(
+                                image: previewImage,
+                                originalImage: loadedPhoto.previewImage,
+                                dimensionsLabel: loadedPhoto.formattedDimensions,
+                                activeStatusLabel: viewModel.canvasStatusBadge,
+                                hasActiveEdits: viewModel.hasActiveEdits,
+                                isLoading: viewModel.isLoadingPhoto
+                            )
+                        }
 
                         if let toast = viewModel.toastBanner {
                             toastBannerView(toast)
@@ -94,28 +110,28 @@ struct EditorView: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            if viewModel.hasPhoto {
+            if viewModel.hasMedia {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
-                        viewModel.clearPhoto()
+                        viewModel.clearMedia()
                     }
                 } label: {
                     topBarCircleIcon("xmark", foreground: DarkroomTheme.textSecondary)
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.isExporting)
-                .accessibilityLabel("Close photo")
+                .accessibilityLabel("Close media")
 
                 PhotosPicker(
                     selection: $viewModel.selectedPickerItem,
-                    matching: .images,
+                    matching: .any(of: [.images, .videos]),
                     photoLibrary: .shared()
                 ) {
                     topBarCircleIcon("photo.badge.plus", foreground: DarkroomTheme.textPrimary)
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.isExporting)
-                .accessibilityLabel("Choose another photo")
+                .accessibilityLabel("Choose another photo or video")
             } else if onShowGuide != nil {
                 Color.clear
                     .frame(width: 32, height: 32)
@@ -132,7 +148,7 @@ struct EditorView: View {
 
             Spacer(minLength: 4)
 
-            if viewModel.hasPhoto {
+            if viewModel.hasMedia {
                 Button {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     withAnimation(.easeInOut(duration: 0.18)) {

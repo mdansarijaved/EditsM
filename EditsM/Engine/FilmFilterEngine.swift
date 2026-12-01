@@ -9,7 +9,7 @@ import UIKit
 /// `CIContext` is immutable and thread-safe after initialization; each render builds fresh
 /// stateless `CIFilter` nodes so previews, thumbnails, and exports can run concurrently off-main.
 nonisolated final class FilmFilterEngine: @unchecked Sendable {
-    private let context: CIContext
+    let ciContext: CIContext
 
     init() {
         let options: [CIContextOption: Any] = [
@@ -18,9 +18,9 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         ]
 
         if let metalDevice = MTLCreateSystemDefaultDevice() {
-            self.context = CIContext(mtlDevice: metalDevice, options: options)
+            self.ciContext = CIContext(mtlDevice: metalDevice, options: options)
         } else {
-            self.context = CIContext(options: options)
+            self.ciContext = CIContext(options: options)
         }
     }
 
@@ -36,7 +36,7 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         }
 
         let outputCI = applyPipeline(to: baseCI, recipe: recipe, adjustments: adjustments)
-        guard let cgImage = context.createCGImage(outputCI, from: baseCI.extent) else {
+        guard let cgImage = ciContext.createCGImage(outputCI, from: baseCI.extent) else {
             return nil
         }
 
@@ -56,7 +56,7 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
 
         let normalizedCI = normalizeOrigin(rawCI)
         let outputCI = applyPipeline(to: normalizedCI, recipe: recipe, adjustments: adjustments)
-        guard let cgImage = context.createCGImage(outputCI, from: normalizedCI.extent) else {
+        guard let cgImage = ciContext.createCGImage(outputCI, from: normalizedCI.extent) else {
             return nil
         }
 
@@ -64,10 +64,12 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
     }
 
     /// Builds the composable Core Image filter graph for a film recipe and user adjustments.
+    /// Pass a changing `grainSeedOffset` per video frame for living 35mm motion-picture grain.
     func applyPipeline(
         to inputImage: CIImage,
         recipe: FilmRecipe,
-        adjustments: EditAdjustments
+        adjustments: EditAdjustments,
+        grainSeedOffset: CGPoint = .zero
     ) -> CIImage {
         let extent = inputImage.extent
         guard !extent.isEmpty else { return inputImage }
@@ -114,7 +116,8 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
                 to: current,
                 amount: effectiveGrain,
                 grainSize: recipe.grainSize,
-                extent: extent
+                extent: extent,
+                seedOffset: grainSeedOffset
             )
         }
 
@@ -355,16 +358,23 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
     }
 
     /// Generates neutral-centered bell-curve silver-halide grain scaled to the image's resolution
-    /// so thumbnails, previews, and full-res exports exhibit matching perceived grain texture.
+    /// so thumbnails, previews, video frames, and full-res exports exhibit matching perceived grain texture.
     private func applyFilmGrain(
         to image: CIImage,
         amount: Double,
         grainSize: Double,
-        extent: CGRect
+        extent: CGRect,
+        seedOffset: CGPoint = .zero
     ) -> CIImage {
         let randomGenerator = CIFilter.randomGenerator()
-        guard let rawNoise = randomGenerator.outputImage else {
+        guard var rawNoise = randomGenerator.outputImage else {
             return image
+        }
+
+        if seedOffset != .zero {
+            rawNoise = rawNoise.transformed(
+                by: CGAffineTransform(translationX: seedOffset.x, y: seedOffset.y)
+            )
         }
 
         let longestEdge = max(extent.width, extent.height)
