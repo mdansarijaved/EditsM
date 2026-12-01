@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 struct EditorView: View {
+    @Environment(\.openURL) private var openURL
     @State private var viewModel = PhotoEditorViewModel()
 
     var body: some View {
@@ -14,14 +15,23 @@ struct EditorView: View {
 
             if let loadedPhoto = viewModel.loadedPhoto,
                let previewImage = viewModel.displayedPreviewImage {
-                CanvasPreviewView(
-                    image: previewImage,
-                    originalImage: loadedPhoto.previewImage,
-                    dimensionsLabel: loadedPhoto.formattedDimensions,
-                    activeStatusLabel: viewModel.canvasStatusBadge,
-                    hasActiveEdits: viewModel.hasActiveEdits,
-                    isLoading: viewModel.isLoadingPhoto
-                )
+                ZStack(alignment: .top) {
+                    CanvasPreviewView(
+                        image: previewImage,
+                        originalImage: loadedPhoto.previewImage,
+                        dimensionsLabel: loadedPhoto.formattedDimensions,
+                        activeStatusLabel: viewModel.canvasStatusBadge,
+                        hasActiveEdits: viewModel.hasActiveEdits,
+                        isLoading: viewModel.isLoadingPhoto
+                    )
+
+                    if let toast = viewModel.toastBanner {
+                        toastBannerView(toast)
+                            .padding(.top, 14)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                            .allowsHitTesting(false)
+                    }
+                }
 
                 editorControlDeck
             } else {
@@ -32,8 +42,20 @@ struct EditorView: View {
             }
         }
         .background(DarkroomTheme.canvasBackground.ignoresSafeArea())
+        .sheet(
+            item: $viewModel.activeShareItem,
+            onDismiss: {
+                viewModel.handleShareDismissed()
+            }
+        ) { item in
+            ShareSheetView(fileURL: item.url) { completed in
+                viewModel.handleShareDismissed(completed: completed)
+            }
+            .presentationDetents([.medium, .large])
+            .ignoresSafeArea()
+        }
         .alert(
-            "Unable to Load Photo",
+            "Unable to Complete Action",
             isPresented: Binding(
                 get: { viewModel.errorMessage != nil },
                 set: { isPresented in
@@ -49,66 +71,47 @@ struct EditorView: View {
         } message: {
             Text(viewModel.errorMessage ?? "")
         }
+        .alert("Photo Library Access Needed", isPresented: $viewModel.showPhotoPermissionAlert) {
+            Button("Open Settings") {
+                if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(settingsURL)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Allow EditsM to add photos in Settings so you can save your edited film images.")
+        }
     }
 
     // MARK: - Top Bar
 
     private var topBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             if viewModel.hasPhoto {
-                HStack(spacing: 8) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            viewModel.clearPhoto()
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(DarkroomTheme.textSecondary)
-                            .frame(width: 32, height: 32)
-                            .background(
-                                Circle()
-                                    .fill(DarkroomTheme.surfaceElevated)
-                                    .overlay {
-                                        Circle()
-                                            .strokeBorder(DarkroomTheme.border, lineWidth: 1)
-                                    }
-                            )
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        viewModel.clearPhoto()
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Close photo")
-
-                    PhotosPicker(
-                        selection: $viewModel.selectedPickerItem,
-                        matching: .images,
-                        photoLibrary: .shared()
-                    ) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "photo.on.rectangle.angled")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("Photos")
-                                .font(.subheadline.weight(.medium))
-                        }
-                        .foregroundStyle(DarkroomTheme.textPrimary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(DarkroomTheme.surfaceElevated)
-                                .overlay {
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(DarkroomTheme.border, lineWidth: 1)
-                                }
-                        )
-                    }
-                    .buttonStyle(.plain)
+                } label: {
+                    topBarCircleIcon("xmark", foreground: DarkroomTheme.textSecondary)
                 }
-            } else {
-                Color.clear
-                    .frame(width: 96, height: 32)
+                .buttonStyle(.plain)
+                .disabled(viewModel.isExporting)
+                .accessibilityLabel("Close photo")
+
+                PhotosPicker(
+                    selection: $viewModel.selectedPickerItem,
+                    matching: .images,
+                    photoLibrary: .shared()
+                ) {
+                    topBarCircleIcon("photo.badge.plus", foreground: DarkroomTheme.textPrimary)
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isExporting)
+                .accessibilityLabel("Choose another photo")
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
             HStack(spacing: 6) {
                 Circle()
@@ -118,53 +121,121 @@ struct EditorView: View {
                     .font(.system(size: 16, weight: .semibold, design: .default))
                     .tracking(0.4)
                     .foregroundStyle(DarkroomTheme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
             if viewModel.hasPhoto {
-                HStack(spacing: 8) {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            viewModel.resetEdits()
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.system(size: 12, weight: .semibold))
-                            Text("Reset")
-                                .font(.subheadline.weight(.medium))
-                        }
-                        .foregroundStyle(
-                            viewModel.hasActiveEdits ? DarkroomTheme.accent : DarkroomTheme.textSecondary.opacity(0.45)
-                        )
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(viewModel.hasActiveEdits ? DarkroomTheme.accentSoft : DarkroomTheme.surfaceElevated.opacity(0.5))
-                                .overlay {
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(
-                                            viewModel.hasActiveEdits ? DarkroomTheme.accent.opacity(0.35) : DarkroomTheme.border,
-                                            lineWidth: 1
-                                        )
-                                }
-                        )
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        viewModel.resetEdits()
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!viewModel.hasActiveEdits)
+                } label: {
+                    topBarCircleIcon(
+                        "arrow.counterclockwise",
+                        foreground: viewModel.hasActiveEdits
+                            ? DarkroomTheme.accent
+                            : DarkroomTheme.textSecondary.opacity(0.4),
+                        highlighted: viewModel.hasActiveEdits
+                    )
                 }
-                .frame(minWidth: 96, alignment: .trailing)
-            } else {
-                Color.clear
-                    .frame(width: 96, height: 32)
+                .buttonStyle(.plain)
+                .disabled(!viewModel.hasActiveEdits || viewModel.isExporting)
+                .accessibilityLabel("Reset edits")
+
+                Button {
+                    Task {
+                        await viewModel.prepareShareExport()
+                    }
+                } label: {
+                    topBarCircleIcon("square.and.arrow.up", foreground: DarkroomTheme.textPrimary)
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isExporting)
+                .accessibilityLabel("Share edited photo")
+
+                Button {
+                    Task {
+                        await viewModel.saveToPhotoLibrary()
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if viewModel.isExporting {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(DarkroomTheme.accentForeground)
+                        } else {
+                            Image(systemName: "square.and.arrow.down")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        Text("Save")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(DarkroomTheme.accentForeground)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(DarkroomTheme.accent)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isExporting)
+                .accessibilityLabel("Save edited photo to Photo Library")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .frame(height: 36)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
         .background(DarkroomTheme.surface)
+    }
+
+    private func topBarCircleIcon(
+        _ systemName: String,
+        foreground: Color,
+        highlighted: Bool = false
+    ) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(foreground)
+            .frame(width: 32, height: 32)
+            .background(
+                Circle()
+                    .fill(highlighted ? DarkroomTheme.accentSoft : DarkroomTheme.surfaceElevated)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(
+                                highlighted ? DarkroomTheme.accent.opacity(0.35) : DarkroomTheme.border,
+                                lineWidth: 1
+                            )
+                    }
+            )
+    }
+
+    private func toastBannerView(_ toast: ToastBanner) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: toast.systemImage)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(DarkroomTheme.accent)
+
+            Text(toast.message)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(DarkroomTheme.textPrimary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(
+            Capsule(style: .continuous)
+                .fill(DarkroomTheme.surfaceElevated.opacity(0.96))
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(DarkroomTheme.accent.opacity(0.35), lineWidth: 1)
+                }
+                .shadow(color: .black.opacity(0.4), radius: 12, x: 0, y: 6)
+        )
     }
 
     // MARK: - Bottom Darkroom Control Deck

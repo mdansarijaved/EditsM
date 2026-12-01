@@ -29,6 +29,12 @@ enum EditorMode: String, CaseIterable, Identifiable {
     }
 }
 
+struct ToastBanner: Identifiable, Equatable {
+    let id = UUID()
+    let message: String
+    let systemImage: String
+}
+
 @Observable
 final class PhotoEditorViewModel {
     var selectedPickerItem: PhotosPickerItem? {
@@ -55,6 +61,10 @@ final class PhotoEditorViewModel {
 
     private(set) var isLoadingPhoto = false
     private(set) var isRenderingPreview = false
+    private(set) var isExporting = false
+    var activeShareItem: ExportedShareItem?
+    private(set) var toastBanner: ToastBanner?
+    var showPhotoPermissionAlert = false
     var errorMessage: String?
 
     private let filterEngine: FilmFilterEngine
@@ -62,6 +72,8 @@ final class PhotoEditorViewModel {
     private var renderLoopTask: Task<Void, Never>?
     private var needsAnotherRender = false
     private var thumbnailTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+    private var pendingCleanupURL: URL?
 
     init(filterEngine: FilmFilterEngine = FilmFilterEngine()) {
         self.filterEngine = filterEngine
@@ -137,6 +149,9 @@ final class PhotoEditorViewModel {
         cancelRenderLoop()
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        toastTask?.cancel()
+        toastTask = nil
+        cleanupPendingShareFile()
         selectedPickerItem = nil
         loadedPhoto = nil
         renderedPreviewImage = nil
@@ -147,11 +162,66 @@ final class PhotoEditorViewModel {
         selectedAdjustmentTool = .exposure
         adjustments = .neutral
         isLoadingPhoto = false
+        isExporting = false
+        activeShareItem = nil
+        toastBanner = nil
+        showPhotoPermissionAlert = false
         errorMessage = nil
     }
 
     func dismissError() {
         errorMessage = nil
+    }
+
+    // MARK: - Full-Resolution Export
+
+    func saveToPhotoLibrary() async {
+        guard !isExporting, loadedPhoto != nil else { return }
+        isExporting = true
+        defer { isExporting = false }
+
+        do {
+            let jpegData = try await renderFullResolutionJPEGData()
+            try await PhotoExporter.saveJPEGToPhotoLibrary(jpegData)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            showToast(message: "Saved to Photos", systemImage: "checkmark.circle.fill")
+        } catch PhotoExportError.photoLibraryPermissionDenied {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            showPhotoPermissionAlert = true
+        } catch {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func prepareShareExport() async {
+        guard !isExporting, loadedPhoto != nil else { return }
+        isExporting = true
+        defer { isExporting = false }
+
+        do {
+            let jpegData = try await renderFullResolutionJPEGData()
+            let presetName = selectedPreset.name
+            let fileURL = try await Task.detached(priority: .userInitiated) {
+                try PhotoExporter.writeTemporaryJPEG(jpegData, presetName: presetName)
+            }.value
+
+            cleanupPendingShareFile()
+            pendingCleanupURL = fileURL
+            activeShareItem = ExportedShareItem(url: fileURL)
+        } catch {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func handleShareDismissed(completed: Bool = false) {
+        activeShareItem = nil
+        cleanupPendingShareFile()
+        if completed {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            showToast(message: "Photo shared", systemImage: "checkmark.circle.fill")
+        }
     }
 
     /// Renders the currently edited photo at full native resolution off the main actor.
@@ -169,6 +239,53 @@ final class PhotoEditorViewModel {
             )
         }.value
     }
+
+    private func renderFullResolutionJPEGData() async throws -> Data {
+        guard let photo = loadedPhoto else {
+            throw PhotoExportError.renderFailed
+        }
+
+        let recipe = selectedPreset.recipe
+        let currentAdjustments = adjustments
+        let engine = filterEngine
+
+        return try await Task.detached(priority: .userInitiated) {
+            guard let fullImage = engine.renderFullResolution(
+                from: photo.originalData,
+                recipe: recipe,
+                adjustments: currentAdjustments
+            ) else {
+                throw PhotoExportError.renderFailed
+            }
+            return try PhotoExporter.encodeJPEG(from: fullImage)
+        }.value
+    }
+
+    private func showToast(message: String, systemImage: String) {
+        toastTask?.cancel()
+        let banner = ToastBanner(message: message, systemImage: systemImage)
+        withAnimation(.easeOut(duration: 0.2)) {
+            toastBanner = banner
+        }
+
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.4))
+            guard !Task.isCancelled, let self, self.toastBanner?.id == banner.id else { return }
+            withAnimation(.easeIn(duration: 0.2)) {
+                self.toastBanner = nil
+            }
+        }
+    }
+
+    private func cleanupPendingShareFile() {
+        guard let url = pendingCleanupURL else { return }
+        pendingCleanupURL = nil
+        Task.detached(priority: .utility) {
+            PhotoExporter.removeTemporaryFile(at: url)
+        }
+    }
+
+    // MARK: - Thumbnails & Preview Rendering
 
     /// Renders a lightweight thumbnail preview for any film preset off the main actor.
     func renderPresetThumbnail(for preset: FilmFilterPreset, sourceImage: UIImage) async -> UIImage? {
