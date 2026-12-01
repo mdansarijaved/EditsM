@@ -37,7 +37,10 @@ struct EditorView: View {
             } else {
                 EmptyCanvasView(
                     selectedPickerItem: $viewModel.selectedPickerItem,
-                    isLoading: viewModel.isLoadingPhoto
+                    isLoading: viewModel.isLoadingPhoto,
+                    onTrySample: { preset in
+                        viewModel.loadSamplePhoto(startingPreset: preset)
+                    }
                 )
             }
         }

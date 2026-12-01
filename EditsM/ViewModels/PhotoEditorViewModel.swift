@@ -173,6 +173,49 @@ final class PhotoEditorViewModel {
         errorMessage = nil
     }
 
+    /// Loads the bundled editorial sample photograph so users can test film stocks immediately.
+    func loadSamplePhoto(startingPreset: FilmFilterPreset = FilmFilterCatalog.portrait400) {
+        loadTask?.cancel()
+        cancelRenderLoop()
+        thumbnailTask?.cancel()
+
+        guard let sampleUIImage = UIImage(named: "SamplePhoto") else {
+            errorMessage = "Sample photo isn't available right now."
+            return
+        }
+
+        isLoadingPhoto = true
+        errorMessage = nil
+        selectedPickerItem = nil
+
+        loadTask = Task { [weak self] in
+            do {
+                let photo = try await Task.detached(priority: .userInitiated) {
+                    guard let data = sampleUIImage.jpegData(compressionQuality: 0.95) else {
+                        throw ImageLoaderError.unreadableImageData
+                    }
+                    return try ImageLoader.loadPhoto(from: data)
+                }.value
+
+                try Task.checkCancellation()
+
+                guard let self else { return }
+                self.loadedPhoto = photo
+                self.renderedPreviewImage = nil
+                self.selectedPreset = startingPreset
+                self.adjustments = .neutral
+                self.isLoadingPhoto = false
+                self.generatePresetThumbnails(for: photo)
+                self.schedulePreviewRender()
+            } catch is CancellationError {
+                return
+            } catch {
+                self?.isLoadingPhoto = false
+                self?.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     // MARK: - Full-Resolution Export
 
     func saveToPhotoLibrary() async {
