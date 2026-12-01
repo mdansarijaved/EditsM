@@ -70,6 +70,7 @@ final class PhotoEditorViewModel {
     private(set) var isLoadingPhoto = false
     private(set) var isRenderingPreview = false
     private(set) var isExporting = false
+    private(set) var videoExportProgress: Double?
     var activeShareItem: ExportedShareItem?
     private(set) var toastBanner: ToastBanner?
     var showPhotoPermissionAlert = false
@@ -85,6 +86,7 @@ final class PhotoEditorViewModel {
     private var needsAnotherRender = false
     private var thumbnailTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+    private var exportTask: Task<Void, Never>?
     private var pendingCleanupURL: URL?
 
     init(filterEngine: FilmFilterEngine = FilmFilterEngine()) {
@@ -186,6 +188,8 @@ final class PhotoEditorViewModel {
     func clearMedia() {
         loadTask?.cancel()
         loadTask = nil
+        exportTask?.cancel()
+        exportTask = nil
         cancelRenderLoop()
         thumbnailTask?.cancel()
         thumbnailTask = nil
@@ -204,6 +208,7 @@ final class PhotoEditorViewModel {
         adjustments = .neutral
         isLoadingPhoto = false
         isExporting = false
+        videoExportProgress = nil
         activeShareItem = nil
         toastBanner = nil
         showPhotoPermissionAlert = false
@@ -285,13 +290,17 @@ final class PhotoEditorViewModel {
         }
     }
 
-    // MARK: - Full-Resolution Export
+    // MARK: - Full-Resolution Export (Photos & Videos)
+
+    func cancelExport() {
+        exportTask?.cancel()
+    }
 
     func saveToPhotoLibrary() async {
         guard !isExporting else { return }
 
-        if hasVideo {
-            showToast(message: "Video export coming in next step", systemImage: "film")
+        if let video = loadedVideo {
+            await runVideoExport(video: video, destination: .photoLibrary)
             return
         }
 
@@ -316,8 +325,8 @@ final class PhotoEditorViewModel {
     func prepareShareExport() async {
         guard !isExporting else { return }
 
-        if hasVideo {
-            showToast(message: "Video export coming in next step", systemImage: "film")
+        if let video = loadedVideo {
+            await runVideoExport(video: video, destination: .shareSheet)
             return
         }
 
@@ -341,12 +350,93 @@ final class PhotoEditorViewModel {
         }
     }
 
+    private enum VideoExportDestination {
+        case photoLibrary
+        case shareSheet
+    }
+
+    private func runVideoExport(video: LoadedVideo, destination: VideoExportDestination) async {
+        let wasPlaying = isPlayingVideo
+        if wasPlaying {
+            videoPlayer?.pause()
+            isPlayingVideo = false
+        }
+
+        isExporting = true
+        videoExportProgress = 0.0
+
+        let recipe = selectedPreset.recipe
+        let currentAdjustments = adjustments
+        let presetName = selectedPreset.name
+        let engine = filterEngine
+
+        let task = Task { [weak self] in
+            defer {
+                self?.isExporting = false
+                self?.videoExportProgress = nil
+                self?.exportTask = nil
+                if wasPlaying, self?.loadedVideo?.id == video.id {
+                    self?.videoPlayer?.play()
+                    self?.isPlayingVideo = true
+                }
+            }
+
+            do {
+                let exportedURL = try await VideoExporter.exportVideo(
+                    sourceURL: video.url,
+                    presetName: presetName,
+                    recipe: recipe,
+                    adjustments: currentAdjustments,
+                    engine: engine,
+                    onProgress: { fraction in
+                        Task { @MainActor [weak self] in
+                            self?.videoExportProgress = min(max(fraction, 0.0), 1.0)
+                        }
+                    }
+                )
+
+                try Task.checkCancellation()
+
+                switch destination {
+                case .photoLibrary:
+                    defer {
+                        Task.detached(priority: .utility) {
+                            PhotoExporter.removeTemporaryFile(at: exportedURL)
+                        }
+                    }
+                    try await PhotoExporter.saveVideoToPhotoLibrary(at: exportedURL)
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    self?.showToast(message: "Video saved to Photos", systemImage: "checkmark.circle.fill")
+
+                case .shareSheet:
+                    self?.cleanupPendingShareFile()
+                    self?.pendingCleanupURL = exportedURL
+                    self?.activeShareItem = ExportedShareItem(url: exportedURL)
+                }
+            } catch is CancellationError {
+                self?.showToast(message: "Export cancelled", systemImage: "xmark.circle")
+            } catch PhotoExportError.photoLibraryPermissionDenied {
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                self?.showPhotoPermissionAlert = true
+            } catch {
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                self?.errorMessage = error.localizedDescription
+            }
+        }
+
+        exportTask = task
+        await task.value
+    }
+
     func handleShareDismissed(completed: Bool = false) {
         activeShareItem = nil
         cleanupPendingShareFile()
         if completed {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            showToast(message: "Photo shared", systemImage: "checkmark.circle.fill")
+            showToast(
+                message: hasVideo ? "Video shared" : "Photo shared",
+                systemImage: "checkmark.circle.fill"
+            )
         }
     }
 

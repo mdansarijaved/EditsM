@@ -61,6 +61,24 @@ nonisolated enum PhotoExporter {
         }
     }
 
+    static func saveVideoToPhotoLibrary(at fileURL: URL) async throws {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            throw PhotoExportError.photoLibraryPermissionDenied
+        }
+
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let request = PHAssetCreationRequest.forAsset()
+                let options = PHAssetResourceCreationOptions()
+                options.shouldMoveFile = false
+                request.addResource(with: .video, fileURL: fileURL, options: options)
+            }
+        } catch {
+            throw PhotoExportError.saveFailed(error.localizedDescription)
+        }
+    }
+
     static func writeTemporaryJPEG(_ jpegData: Data, presetName: String) throws -> URL {
         let sanitizedPreset = presetName
             .components(separatedBy: CharacterSet.alphanumerics.inverted)

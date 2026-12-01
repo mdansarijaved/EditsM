@@ -49,6 +49,11 @@ struct EditorView: View {
                                 .transition(.move(edge: .top).combined(with: .opacity))
                                 .allowsHitTesting(false)
                         }
+
+                        if let progress = viewModel.videoExportProgress {
+                            videoExportOverlay(progress: progress)
+                                .transition(.opacity)
+                        }
                     }
 
                     editorControlDeck
@@ -266,6 +271,70 @@ struct EditorView: View {
                 }
                 .shadow(color: .black.opacity(0.4), radius: 12, x: 0, y: 6)
         )
+    }
+
+    private func videoExportOverlay(progress: Double) -> some View {
+        let percent = Int((progress * 100).rounded())
+
+        return ZStack {
+            Color.black.opacity(0.55)
+                .ignoresSafeArea()
+
+            VStack(spacing: 14) {
+                HStack(spacing: 8) {
+                    Image(systemName: "film")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DarkroomTheme.accent)
+
+                    Text("DEVELOPING VIDEO")
+                        .font(DarkroomTheme.monoBadgeFont)
+                        .tracking(0.9)
+                        .foregroundStyle(DarkroomTheme.textPrimary)
+
+                    Spacer()
+
+                    Text("\(percent)%")
+                        .font(DarkroomTheme.monoBadgeFont)
+                        .foregroundStyle(DarkroomTheme.accent)
+                }
+
+                ProgressView(value: progress, total: 1.0)
+                    .tint(DarkroomTheme.accent)
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    viewModel.cancelExport()
+                } label: {
+                    Text("Cancel")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(DarkroomTheme.textSecondary)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 7)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(DarkroomTheme.surface)
+                                .overlay {
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(DarkroomTheme.border, lineWidth: 1)
+                                }
+                        )
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+            }
+            .padding(20)
+            .frame(width: 268)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(DarkroomTheme.surfaceElevated.opacity(0.98))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(DarkroomTheme.border, lineWidth: 1)
+                    }
+                    .shadow(color: .black.opacity(0.55), radius: 22, x: 0, y: 10)
+            )
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Bottom Darkroom Control Deck
