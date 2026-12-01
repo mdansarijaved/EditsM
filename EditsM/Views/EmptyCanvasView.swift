@@ -9,11 +9,24 @@ struct EmptyCanvasView: View {
     let onTrySample: (FilmFilterPreset) -> Void
 
     @State private var showcase = SampleShowcaseProvider.shared
+    @State private var currentIndex = 0
 
-    private let featuredPreset: FilmFilterPreset = FilmFilterCatalog.sun200
+    private let presets = SampleShowcaseProvider.heroSwipePresets
+
+    private var activePreset: FilmFilterPreset {
+        presets[currentIndex]
+    }
 
     private var heroImage: UIImage? {
-        showcase.image(for: featuredPreset)
+        showcase.image(for: activePreset)
+    }
+
+    private var heroRenderKey: String {
+        "\(activePreset.id)_\(showcase.hasRendered(activePreset))"
+    }
+
+    private var indexCounterText: String {
+        String(format: "%02d / %02d", currentIndex + 1, presets.count)
     }
 
     var body: some View {
@@ -32,8 +45,35 @@ struct EmptyCanvasView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > abs(dy) else { return }
+
+                    let predictedDX = value.predictedEndTranslation.width
+                    guard abs(dx) > 36 || abs(predictedDX) > 90 else { return }
+
+                    if dx < 0 {
+                        advancePreset(by: 1)
+                    } else {
+                        advancePreset(by: -1)
+                    }
+                }
+        )
         .onAppear {
             showcase.loadIfNeeded()
+        }
+    }
+
+    private func advancePreset(by delta: Int) {
+        let count = presets.count
+        guard count > 0 else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.easeInOut(duration: 0.28)) {
+            currentIndex = (currentIndex + delta + count) % count
         }
     }
 
@@ -50,7 +90,7 @@ struct EmptyCanvasView: View {
                         .scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
-                        .id(showcase.isLoaded)
+                        .id(heroRenderKey)
                         .transition(.opacity)
                 }
 
@@ -86,7 +126,7 @@ struct EmptyCanvasView: View {
                     .frame(height: proxy.size.height * 0.46)
                 }
             }
-            .animation(.easeInOut(duration: 0.34), value: showcase.isLoaded)
+            .animation(.easeInOut(duration: 0.30), value: heroRenderKey)
         }
     }
 
@@ -135,24 +175,39 @@ struct EmptyCanvasView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(Color(hex: featuredPreset.swatchHex))
+                        .fill(Color(hex: activePreset.swatchHex))
                         .frame(width: 6, height: 6)
 
-                    Text("\(featuredPreset.codeBadge) · \(featuredPreset.brandLine)")
+                    Text("\(activePreset.codeBadge) · \(activePreset.brandLine)")
                         .font(DarkroomTheme.monoBadgeFont)
                         .tracking(0.9)
                         .foregroundStyle(DarkroomTheme.accent)
+
+                    Spacer()
+
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text(indexCounterText)
+                            .font(DarkroomTheme.monoBadgeFont)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(DarkroomTheme.textPrimary.opacity(0.48))
                 }
 
-                Text(featuredPreset.name)
+                Text(activePreset.name)
                     .font(.system(size: 32, weight: .bold, design: .default))
                     .tracking(-0.8)
                     .foregroundStyle(DarkroomTheme.textPrimary)
 
-                Text(featuredPreset.subtitle)
+                Text(activePreset.subtitle)
                     .font(.subheadline)
                     .foregroundStyle(DarkroomTheme.textPrimary.opacity(0.68))
             }
+            .id(activePreset.id)
+            .transition(.opacity)
+            .animation(.easeOut(duration: 0.22), value: activePreset.id)
             .padding(.horizontal, 20)
 
             HStack(spacing: 10) {
@@ -196,7 +251,7 @@ struct EmptyCanvasView: View {
 
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    onTrySample(featuredPreset)
+                    onTrySample(activePreset)
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 17, weight: .semibold))

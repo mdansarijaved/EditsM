@@ -12,17 +12,33 @@ struct ShowcaseFrame: Identifiable {
 }
 
 /// Generates and caches Retina-quality Core Image-graded sample frames from the bundled
-/// `SamplePhoto` asset so both the full-bleed landing hero and onboarding guide show
-/// authentic, sharp AmberRoll film output without blocking the main thread.
+/// `SamplePhoto` asset so both the full-bleed swipeable landing hero and onboarding guide
+/// display instant, authentic AmberRoll film output without blocking the main thread.
 @Observable
 final class SampleShowcaseProvider {
     static let shared = SampleShowcaseProvider()
 
     private(set) var originalImage: UIImage?
     private(set) var frames: [ShowcaseFrame] = []
+    private(set) var renderedByPresetID: [String: UIImage] = [:]
     private(set) var isLoaded = false
 
-    private let featuredEntries: [(preset: FilmFilterPreset, frameNumber: String)] = [
+    /// Ordered presets for the swipeable landing hero, opening on warm golden Sun 200.
+    static let heroSwipePresets: [FilmFilterPreset] = [
+        FilmFilterCatalog.sun200,
+        FilmFilterCatalog.portrait400,
+        FilmFilterCatalog.vivid100,
+        FilmFilterCatalog.max400,
+        FilmFilterCatalog.noir400,
+        FilmFilterCatalog.chrome50,
+        FilmFilterCatalog.daylight400,
+        FilmFilterCatalog.tungsten800T,
+        FilmFilterCatalog.silver400,
+        FilmFilterCatalog.instant600,
+        .original
+    ]
+
+    private let onboardingEntries: [(preset: FilmFilterPreset, frameNumber: String)] = [
         (FilmFilterCatalog.sun200, "14A"),
         (FilmFilterCatalog.portrait400, "15A"),
         (FilmFilterCatalog.tungsten800T, "16A"),
@@ -32,7 +48,6 @@ final class SampleShowcaseProvider {
     private var loadTask: Task<Void, Never>?
 
     private init() {
-        // Seed immediate display image so the full-bleed landing hero never flashes blank.
         self.originalImage = UIImage(named: "SamplePhoto")
     }
 
@@ -47,57 +62,55 @@ final class SampleShowcaseProvider {
             originalImage = sourceUIImage
         }
 
-        let entries = featuredEntries
+        let priorityEntries = onboardingEntries
+        let priorityIDs = Set(priorityEntries.map { $0.preset.id })
+        let remainingPresets = Self.heroSwipePresets.filter { !$0.isOriginal && !priorityIDs.contains($0.id) }
+
         loadTask = Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { () -> (UIImage, [ShowcaseFrame])? in
+            // Prepare 1080px Retina hero base once off the main thread.
+            let baseImage = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                 guard let jpegData = sourceUIImage.jpegData(compressionQuality: 0.92),
                       let loaded = try? ImageLoader.loadPhoto(from: jpegData) else {
                     return nil
                 }
+                return Self.downscale(loaded.previewImage, maxEdge: 1080)
+            }.value
 
-                // Retina-sharp 1280px hero proxy for crisp edge-to-edge display on iPhone.
-                let baseImage = Self.downscale(loaded.previewImage, maxEdge: 1280)
+            guard let baseImage else {
+                self?.loadTask = nil
+                return
+            }
 
-                let renderedMap = await withTaskGroup(
-                    of: (String, UIImage?).self,
-                    returning: [String: UIImage].self
-                ) { group in
-                    for entry in entries {
-                        group.addTask {
-                            let graded = engine.render(
-                                image: baseImage,
-                                recipe: entry.preset.recipe,
-                                adjustments: .neutral
-                            )
-                            return (entry.preset.id, graded)
-                        }
-                    }
+            // Pass 1: Immediately render the 4 flagship stocks (initial landing hero + onboarding).
+            let priorityMap = await Task.detached(priority: .userInitiated) {
+                await Self.renderBatch(
+                    presets: priorityEntries.map(\.preset),
+                    baseImage: baseImage,
+                    engine: engine
+                )
+            }.value
 
-                    var map: [String: UIImage] = [:]
-                    for await (id, img) in group {
-                        if let img { map[id] = img }
-                    }
-                    return map
+            if let self {
+                self.originalImage = baseImage
+                self.renderedByPresetID.merge(priorityMap) { _, new in new }
+                self.frames = priorityEntries.compactMap { entry in
+                    guard let image = priorityMap[entry.preset.id] else { return nil }
+                    return ShowcaseFrame(preset: entry.preset, frameNumber: entry.frameNumber, image: image)
                 }
+            }
 
-                let orderedFrames = entries.compactMap { entry -> ShowcaseFrame? in
-                    guard let image = renderedMap[entry.preset.id] else { return nil }
-                    return ShowcaseFrame(
-                        preset: entry.preset,
-                        frameNumber: entry.frameNumber,
-                        image: image
-                    )
-                }
-
-                return (baseImage, orderedFrames)
+            // Pass 2: Pre-render the rest of the film catalog in background so swiping is instantaneous.
+            let secondaryMap = await Task.detached(priority: .utility) {
+                await Self.renderBatch(
+                    presets: remainingPresets,
+                    baseImage: baseImage,
+                    engine: engine
+                )
             }.value
 
             guard let self else { return }
-            if let (base, renderedFrames) = result {
-                self.originalImage = base
-                self.frames = renderedFrames
-                self.isLoaded = true
-            }
+            self.renderedByPresetID.merge(secondaryMap) { _, new in new }
+            self.isLoaded = true
             self.loadTask = nil
         }
     }
@@ -106,7 +119,36 @@ final class SampleShowcaseProvider {
         if preset.isOriginal {
             return originalImage
         }
-        return frames.first(where: { $0.preset.id == preset.id })?.image ?? originalImage
+        return renderedByPresetID[preset.id] ?? originalImage
+    }
+
+    func hasRendered(_ preset: FilmFilterPreset) -> Bool {
+        preset.isOriginal || renderedByPresetID[preset.id] != nil
+    }
+
+    nonisolated private static func renderBatch(
+        presets: [FilmFilterPreset],
+        baseImage: UIImage,
+        engine: FilmFilterEngine
+    ) async -> [String: UIImage] {
+        await withTaskGroup(of: (String, UIImage?).self, returning: [String: UIImage].self) { group in
+            for preset in presets {
+                group.addTask {
+                    let graded = engine.render(
+                        image: baseImage,
+                        recipe: preset.recipe,
+                        adjustments: .neutral
+                    )
+                    return (preset.id, graded)
+                }
+            }
+
+            var map: [String: UIImage] = [:]
+            for await (id, img) in group {
+                if let img { map[id] = img }
+            }
+            return map
+        }
     }
 
     nonisolated private static func downscale(_ image: UIImage, maxEdge: CGFloat) -> UIImage {
