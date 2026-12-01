@@ -114,6 +114,7 @@ final class PhotoEditorViewModel {
     func selectPreset(_ preset: FilmFilterPreset) {
         guard selectedPreset != preset else { return }
         selectedPreset = preset
+        adjustments.grainOffset = 0.0
         if !preset.isOriginal && adjustments.intensity <= 0.001 {
             adjustments.intensity = 1.0
         }
@@ -124,8 +125,24 @@ final class PhotoEditorViewModel {
         selectedCategory = category
     }
 
+    var effectiveGrain: Double {
+        get {
+            let base = selectedPreset.recipe.grainAmount * adjustments.intensity
+            return min(max(base + adjustments.grainOffset, 0.0), 1.0)
+        }
+        set {
+            let clamped = min(max(newValue, 0.0), 1.0)
+            let base = selectedPreset.recipe.grainAmount * adjustments.intensity
+            adjustments.grainOffset = clamped - base
+        }
+    }
+
     func resetIntensity() {
         adjustments.intensity = 1.0
+    }
+
+    func resetGrain() {
+        adjustments.grainOffset = 0.0
     }
 
     func resetAdjustment(_ tool: AdjustmentTool) {

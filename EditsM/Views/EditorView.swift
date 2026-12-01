@@ -260,14 +260,25 @@ struct EditorView: View {
                 .overlay(DarkroomTheme.border)
 
             if viewModel.activeMode == .filters {
-                if !viewModel.selectedPreset.isOriginal {
-                    FilterIntensityBar(
-                        intensity: $viewModel.adjustments.intensity,
-                        onReset: { viewModel.resetIntensity() }
+                VStack(spacing: 2) {
+                    if !viewModel.selectedPreset.isOriginal {
+                        FilterIntensityBar(
+                            intensity: $viewModel.adjustments.intensity,
+                            onReset: { viewModel.resetIntensity() }
+                        )
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
+                    FilterGrainBar(
+                        grain: Binding(
+                            get: { viewModel.effectiveGrain },
+                            set: { viewModel.effectiveGrain = $0 }
+                        ),
+                        isModified: viewModel.adjustments.hasGrainOverride,
+                        onReset: { viewModel.resetGrain() }
                     )
-                    .padding(.top, 6)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
+                .padding(.top, 6)
 
                 FilterStripView(
                     presets: viewModel.visiblePresets,
@@ -301,8 +312,9 @@ struct EditorView: View {
             ForEach(EditorMode.allCases) { mode in
                 let isSelected = viewModel.activeMode == mode
                 let hasIndicator = mode == .filters
-                    ? (!viewModel.selectedPreset.isOriginal && viewModel.adjustments.intensity > 0.001)
-                    : viewModel.adjustments.hasUserAdjustments
+                    ? ((!viewModel.selectedPreset.isOriginal && viewModel.adjustments.intensity > 0.001)
+                        || viewModel.adjustments.hasGrainOverride)
+                    : viewModel.adjustments.hasToneAdjustments
 
                 Button {
                     guard !isSelected else { return }

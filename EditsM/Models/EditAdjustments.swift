@@ -4,7 +4,6 @@ nonisolated enum AdjustmentTool: String, CaseIterable, Identifiable, Hashable, S
     case exposure
     case contrast
     case warmth
-    case grain
 
     var id: String { rawValue }
 
@@ -16,8 +15,6 @@ nonisolated enum AdjustmentTool: String, CaseIterable, Identifiable, Hashable, S
             return "Contrast"
         case .warmth:
             return "Warmth"
-        case .grain:
-            return "Grain"
         }
     }
 
@@ -29,8 +26,6 @@ nonisolated enum AdjustmentTool: String, CaseIterable, Identifiable, Hashable, S
             return "circle.lefthalf.filled"
         case .warmth:
             return "thermometer.medium"
-        case .grain:
-            return "sparkles"
         }
     }
 
@@ -42,8 +37,6 @@ nonisolated enum AdjustmentTool: String, CaseIterable, Identifiable, Hashable, S
             return 0.8...1.25
         case .warmth:
             return -1.0...1.0
-        case .grain:
-            return -0.5...0.5
         }
     }
 
@@ -54,8 +47,6 @@ nonisolated enum AdjustmentTool: String, CaseIterable, Identifiable, Hashable, S
         case .contrast:
             return 1.0
         case .warmth:
-            return 0.0
-        case .grain:
             return 0.0
         }
     }
@@ -71,16 +62,23 @@ nonisolated struct EditAdjustments: Hashable, Sendable {
     var contrast: Double = 1.0
     /// Warmth offset (`-1.0...1.0`), mapped to ±1400K white-balance shift.
     var warmth: Double = 0.0
-    /// Grain override offset (`-0.5...0.5`) added to the scaled preset grain.
+    /// Grain override offset (`-1.0...1.0`) added to the scaled preset grain.
     var grainOffset: Double = 0.0
 
     static let neutral = EditAdjustments()
 
-    var hasUserAdjustments: Bool {
+    var hasToneAdjustments: Bool {
         abs(exposure) > 0.001
             || abs(contrast - 1.0) > 0.001
             || abs(warmth) > 0.001
-            || abs(grainOffset) > 0.001
+    }
+
+    var hasGrainOverride: Bool {
+        abs(grainOffset) > 0.005
+    }
+
+    var hasUserAdjustments: Bool {
+        hasToneAdjustments || hasGrainOverride
     }
 
     var isDefault: Bool {
@@ -99,8 +97,6 @@ nonisolated struct EditAdjustments: Hashable, Sendable {
             return contrast
         case .warmth:
             return warmth
-        case .grain:
-            return grainOffset
         }
     }
 
@@ -113,8 +109,6 @@ nonisolated struct EditAdjustments: Hashable, Sendable {
             contrast = clamped
         case .warmth:
             warmth = clamped
-        case .grain:
-            grainOffset = clamped
         }
     }
 
@@ -130,7 +124,6 @@ nonisolated struct EditAdjustments: Hashable, Sendable {
         exposure = 0.0
         contrast = 1.0
         warmth = 0.0
-        grainOffset = 0.0
     }
 
     func formattedValue(for tool: AdjustmentTool) -> String {
@@ -144,10 +137,6 @@ nonisolated struct EditAdjustments: Hashable, Sendable {
             return String(format: "%+d", deltaPercent)
         case .warmth:
             let scaled = Int((warmth * 100.0).rounded())
-            if scaled == 0 { return "0" }
-            return String(format: "%+d", scaled)
-        case .grain:
-            let scaled = Int((grainOffset * 200.0).rounded())
             if scaled == 0 { return "0" }
             return String(format: "%+d", scaled)
         }

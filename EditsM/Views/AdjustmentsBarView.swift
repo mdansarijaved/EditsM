@@ -39,11 +39,50 @@ struct FilterIntensityBar: View {
             .accessibilityHint("Tap to reset strength to 100 percent")
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
     }
 }
 
-/// Minimal darkroom fine-tune panel with 4 essential sliders (Exposure, Contrast, Warmth, Grain).
+/// Compact inline film grain slider positioned right below the strength bar in the main Filters panel.
+struct FilterGrainBar: View {
+    @Binding var grain: Double
+    let isModified: Bool
+    let onReset: () -> Void
+
+    private var percentText: String {
+        "\(Int((grain * 100).rounded()))%"
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("GRAIN")
+                .font(DarkroomTheme.monoBadgeFont)
+                .foregroundStyle(DarkroomTheme.textSecondary)
+                .frame(width: 64, alignment: .leading)
+
+            Slider(value: $grain, in: 0...1)
+                .tint(DarkroomTheme.accent)
+
+            Button {
+                guard isModified else { return }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                onReset()
+            } label: {
+                Text(percentText)
+                    .font(DarkroomTheme.monoBadgeFont)
+                    .foregroundStyle(isModified ? DarkroomTheme.accent : DarkroomTheme.textPrimary)
+                    .frame(width: 42, alignment: .trailing)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Film grain \(percentText)")
+            .accessibilityHint("Tap to reset grain to preset default")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 2)
+    }
+}
+
+/// Minimal darkroom fine-tune panel with tonal controls (Exposure, Contrast, Warmth).
 struct AdjustmentsBarView: View {
     @Binding var adjustments: EditAdjustments
     @Binding var selectedTool: AdjustmentTool
@@ -135,7 +174,7 @@ struct AdjustmentsBarView: View {
                             .foregroundStyle(DarkroomTheme.accent)
                     }
                     .buttonStyle(.plain)
-                } else if adjustments.hasUserAdjustments {
+                } else if adjustments.hasToneAdjustments {
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         onResetAllFineTune()
