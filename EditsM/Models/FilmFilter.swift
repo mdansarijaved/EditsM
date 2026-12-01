@@ -3,7 +3,7 @@ import Foundation
 
 nonisolated enum FilmCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
     case all
-    case kodak
+    case gold
     case film
     case blackAndWhite
 
@@ -13,8 +13,8 @@ nonisolated enum FilmCategory: String, CaseIterable, Identifiable, Hashable, Sen
         switch self {
         case .all:
             return "All"
-        case .kodak:
-            return "Kodak"
+        case .gold:
+            return "Gold"
         case .film:
             return "Film"
         case .blackAndWhite:

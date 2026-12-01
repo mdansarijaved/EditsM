@@ -39,11 +39,11 @@ struct EmptyCanvasView: View {
             }
 
             VStack(spacing: 8) {
-                Text("Film Darkroom")
+                Text("AmberRoll")
                     .font(.system(size: 24, weight: .semibold, design: .default))
                     .foregroundStyle(DarkroomTheme.textPrimary)
 
-                Text("Import a photo to apply Kodak and\nclassic analog film color styles.")
+                Text("Import a photo to apply warm golden and\nclassic analog film color styles.")
                     .font(.subheadline)
                     .foregroundStyle(DarkroomTheme.textSecondary)
                     .multilineTextAlignment(.center)
@@ -73,9 +73,9 @@ struct EmptyCanvasView: View {
             .buttonStyle(.plain)
 
             HStack(spacing: 10) {
-                filmTag("PORTRA 400")
-                filmTag("GOLD 200")
-                filmTag("TRI-X 400")
+                filmTag("PORTRAIT 400")
+                filmTag("SUN 200")
+                filmTag("NOIR 400")
             }
             .padding(.top, 4)
 

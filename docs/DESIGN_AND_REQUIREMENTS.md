@@ -1,9 +1,10 @@
-# EditsM — Design & Requirements Document
+# AmberRoll — Design & Requirements Document
 
-> **Version:** 1.0  
-> **Platform:** iOS / iPadOS (Native SwiftUI, Core Image + Metal)  
+> **Version:** 1.1  
+> **App Display Name:** AmberRoll (`com.amberroll.app`)  
+> **Platform:** iOS 17+ / iPadOS 17+ (Native SwiftUI, Core Image + Metal)  
 > **Project:** `EditsM.xcodeproj`  
-> **Status:** Draft for Review
+> **Status:** MVP Implemented & App Store Rebrand Complete
 
 ---
 

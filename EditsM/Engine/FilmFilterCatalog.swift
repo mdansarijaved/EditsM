@@ -1,19 +1,20 @@
 import Foundation
 
-/// Curated collection of Kodak and classic analog film stock recipes.
+/// Curated collection of warm golden and classic analog film stock recipes
+/// using App Store-safe stock identifiers.
 nonisolated enum FilmFilterCatalog {
     static let allPresets: [FilmFilterPreset] = [
         .original,
-        kodakPortra400,
-        kodakGold200,
-        kodakEktar100,
-        kodakUltramax400,
-        kodakTriX400,
-        fujiVelvia50,
-        fujiSuperia400,
-        cineStill800T,
-        ilfordHP5,
-        polaroid600
+        portrait400,
+        sun200,
+        vivid100,
+        max400,
+        noir400,
+        chrome50,
+        daylight400,
+        tungsten800T,
+        silver400,
+        instant600
     ]
 
     static func presets(for category: FilmCategory) -> [FilmFilterPreset] {
@@ -21,15 +22,15 @@ nonisolated enum FilmFilterCatalog {
         return [.original] + allPresets.filter { !$0.isOriginal && $0.matches(category) }
     }
 
-    // MARK: - Kodak Collection
+    // MARK: - Gold Series (Warm Daylight & Portrait Stocks)
 
-    static let kodakPortra400 = FilmFilterPreset(
-        id: "kodak_portra_400",
-        name: "Portra 400",
-        brandLine: "KODAK",
-        codeBadge: "400",
+    static let portrait400 = FilmFilterPreset(
+        id: "gold_portrait_400",
+        name: "Portrait 400",
+        brandLine: "GOLD SERIES",
+        codeBadge: "P400",
         subtitle: "Warm skin tones, soft pastel highlights",
-        categories: [.kodak],
+        categories: [.gold],
         swatchHex: 0xE6B87A,
         recipe: FilmRecipe(
             exposureEV: 0.08,
@@ -60,13 +61,13 @@ nonisolated enum FilmFilterCatalog {
         )
     )
 
-    static let kodakGold200 = FilmFilterPreset(
-        id: "kodak_gold_200",
-        name: "Gold 200",
-        brandLine: "KODAK",
-        codeBadge: "200",
+    static let sun200 = FilmFilterPreset(
+        id: "gold_sun_200",
+        name: "Sun 200",
+        brandLine: "GOLD SERIES",
+        codeBadge: "G200",
         subtitle: "Sunny golden warmth, nostalgic glow",
-        categories: [.kodak],
+        categories: [.gold],
         swatchHex: 0xF0B429,
         recipe: FilmRecipe(
             exposureEV: 0.05,
@@ -100,13 +101,13 @@ nonisolated enum FilmFilterCatalog {
         )
     )
 
-    static let kodakEktar100 = FilmFilterPreset(
-        id: "kodak_ektar_100",
-        name: "Ektar 100",
-        brandLine: "KODAK",
-        codeBadge: "100",
-        subtitle: "Vivid saturation, crisp fine grain",
-        categories: [.kodak],
+    static let vivid100 = FilmFilterPreset(
+        id: "gold_vivid_100",
+        name: "Vivid 100",
+        brandLine: "GOLD SERIES",
+        codeBadge: "E100",
+        subtitle: "Rich saturation, crisp fine grain",
+        categories: [.gold],
         swatchHex: 0xE54D2E,
         recipe: FilmRecipe(
             exposureEV: 0.0,
@@ -135,13 +136,13 @@ nonisolated enum FilmFilterCatalog {
         )
     )
 
-    static let kodakUltramax400 = FilmFilterPreset(
-        id: "kodak_ultramax_400",
-        name: "Ultramax",
-        brandLine: "KODAK",
-        codeBadge: "400",
-        subtitle: "Warm punchy everyday consumer film",
-        categories: [.kodak],
+    static let max400 = FilmFilterPreset(
+        id: "gold_max_400",
+        name: "Max 400",
+        brandLine: "GOLD SERIES",
+        codeBadge: "U400",
+        subtitle: "Warm punchy everyday color film",
+        categories: [.gold],
         swatchHex: 0xF59E0B,
         recipe: FilmRecipe(
             exposureEV: 0.04,
@@ -171,13 +172,13 @@ nonisolated enum FilmFilterCatalog {
         )
     )
 
-    static let kodakTriX400 = FilmFilterPreset(
-        id: "kodak_trix_400",
-        name: "Tri-X 400",
-        brandLine: "KODAK",
-        codeBadge: "B&W",
-        subtitle: "Iconic high-contrast silver grain B&W",
-        categories: [.kodak, .blackAndWhite],
+    static let noir400 = FilmFilterPreset(
+        id: "gold_noir_400",
+        name: "Noir 400",
+        brandLine: "GOLD SERIES",
+        codeBadge: "TX400",
+        subtitle: "High-contrast classic silver grain B&W",
+        categories: [.gold, .blackAndWhite],
         swatchHex: 0xD4D4D8,
         recipe: FilmRecipe(
             exposureEV: 0.02,
@@ -201,11 +202,11 @@ nonisolated enum FilmFilterCatalog {
 
     // MARK: - Classic Film Collection
 
-    static let fujiVelvia50 = FilmFilterPreset(
-        id: "fuji_velvia_50",
-        name: "Velvia 50",
-        brandLine: "FUJIFILM",
-        codeBadge: "50",
+    static let chrome50 = FilmFilterPreset(
+        id: "film_chrome_50",
+        name: "Chrome 50",
+        brandLine: "SLIDE FILM",
+        codeBadge: "V50",
         subtitle: "Vivid slide film, lush greens & skies",
         categories: [.film],
         swatchHex: 0x2EB872,
@@ -236,11 +237,11 @@ nonisolated enum FilmFilterCatalog {
         )
     )
 
-    static let fujiSuperia400 = FilmFilterPreset(
-        id: "fuji_superia_400",
-        name: "Superia 400",
-        brandLine: "FUJIFILM",
-        codeBadge: "400",
+    static let daylight400 = FilmFilterPreset(
+        id: "film_daylight_400",
+        name: "Daylight 400",
+        brandLine: "COLOR FILM",
+        codeBadge: "S400",
         subtitle: "Cool green shadows, analog everyday tone",
         categories: [.film],
         swatchHex: 0x3BB273,
@@ -272,12 +273,12 @@ nonisolated enum FilmFilterCatalog {
         )
     )
 
-    static let cineStill800T = FilmFilterPreset(
-        id: "cinestill_800t",
-        name: "CineStill",
-        brandLine: "CINESTILL",
+    static let tungsten800T = FilmFilterPreset(
+        id: "film_tungsten_800t",
+        name: "Tungsten",
+        brandLine: "CINE FILM",
         codeBadge: "800T",
-        subtitle: "Tungsten teal shadows & warm halation",
+        subtitle: "Cool cyan shadows & warm halation glow",
         categories: [.film],
         swatchHex: 0x38BDF8,
         recipe: FilmRecipe(
@@ -310,11 +311,11 @@ nonisolated enum FilmFilterCatalog {
         )
     )
 
-    static let ilfordHP5 = FilmFilterPreset(
-        id: "ilford_hp5",
-        name: "Ilford HP5",
-        brandLine: "ILFORD",
-        codeBadge: "B&W",
+    static let silver400 = FilmFilterPreset(
+        id: "film_silver_400",
+        name: "Silver 400",
+        brandLine: "MONO FILM",
+        codeBadge: "HP5",
         subtitle: "Smooth matte monochrome, wide latitude",
         categories: [.film, .blackAndWhite],
         swatchHex: 0xA1A1AA,
@@ -340,12 +341,12 @@ nonisolated enum FilmFilterCatalog {
         )
     )
 
-    static let polaroid600 = FilmFilterPreset(
-        id: "polaroid_600",
-        name: "Polaroid 600",
-        brandLine: "POLAROID",
-        codeBadge: "600",
-        subtitle: "Instant vintage fade & creamy highlights",
+    static let instant600 = FilmFilterPreset(
+        id: "film_instant_600",
+        name: "Instant 600",
+        brandLine: "INSTANT",
+        codeBadge: "I600",
+        subtitle: "Vintage matte fade & creamy highlights",
         categories: [.film],
         swatchHex: 0xE8D5B7,
         recipe: FilmRecipe(

@@ -16,7 +16,7 @@ nonisolated enum PhotoExportError: LocalizedError, Sendable {
         case .encodingFailed:
             return "Couldn't encode the edited photo for export."
         case .photoLibraryPermissionDenied:
-            return "Photo Library access is disabled. Allow EditsM to add photos in Settings."
+            return "Photo Library access is disabled. Allow AmberRoll to add photos in Settings."
         case .saveFailed(let reason):
             return "Couldn't save photo: \(reason)"
         case .temporaryFileWriteFailed:
@@ -67,7 +67,7 @@ nonisolated enum PhotoExporter {
             .joined()
         let stem = sanitizedPreset.isEmpty ? "Edit" : sanitizedPreset
         let timestamp = Int(Date().timeIntervalSince1970)
-        let filename = "EditsM_\(stem)_\(timestamp).jpg"
+        let filename = "AmberRoll_\(stem)_\(timestamp).jpg"
         let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
 
         do {

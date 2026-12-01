@@ -79,7 +79,7 @@ struct EditorView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Allow EditsM to add photos in Settings so you can save your edited film images.")
+            Text("Allow AmberRoll to add photos in Settings so you can save your edited film images.")
         }
     }
 
@@ -117,7 +117,7 @@ struct EditorView: View {
                 Circle()
                     .fill(DarkroomTheme.accent)
                     .frame(width: 7, height: 7)
-                Text("EditsM")
+                Text("AmberRoll")
                     .font(.system(size: 16, weight: .semibold, design: .default))
                     .tracking(0.4)
                     .foregroundStyle(DarkroomTheme.textPrimary)
