@@ -5,6 +5,7 @@ import UIKit
 struct EditorView: View {
     @Environment(\.openURL) private var openURL
     @State private var viewModel = PhotoEditorViewModel()
+    var onShowGuide: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -112,6 +113,9 @@ struct EditorView: View {
                 .buttonStyle(.plain)
                 .disabled(viewModel.isExporting)
                 .accessibilityLabel("Choose another photo")
+            } else if onShowGuide != nil {
+                Color.clear
+                    .frame(width: 32, height: 32)
             }
 
             Spacer(minLength: 4)
@@ -188,6 +192,15 @@ struct EditorView: View {
                 .buttonStyle(.plain)
                 .disabled(viewModel.isExporting)
                 .accessibilityLabel("Save edited photo to Photo Library")
+            } else if let onShowGuide {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onShowGuide()
+                } label: {
+                    topBarCircleIcon("questionmark", foreground: DarkroomTheme.textSecondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open quick guide")
             }
         }
         .frame(height: 36)
