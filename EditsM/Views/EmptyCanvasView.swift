@@ -10,6 +10,14 @@ struct EmptyCanvasView: View {
 
     @State private var showcase = SampleShowcaseProvider.shared
     @State private var currentIndex = 0
+    /// Signed normalized wipe progress in `-1...1`:
+    /// negative = swiping left (next stock peels in from right edge),
+    /// positive = swiping right (previous stock peels in from left edge).
+    @State private var swipeProgress: CGFloat = 0
+    @State private var isDraggingHorizontally = false
+    @State private var crossedCommitThreshold = false
+    @State private var pendingCommitDelta = 0
+    @State private var swipeGeneration = 0
 
     private let presets = SampleShowcaseProvider.heroSwipePresets
 
@@ -17,83 +25,217 @@ struct EmptyCanvasView: View {
         presets[currentIndex]
     }
 
-    private var heroImage: UIImage? {
-        showcase.image(for: activePreset)
+    private var nextPreset: FilmFilterPreset {
+        presets[(currentIndex + 1) % presets.count]
     }
 
-    private var heroRenderKey: String {
-        "\(activePreset.id)_\(showcase.hasRendered(activePreset))"
+    private var previousPreset: FilmFilterPreset {
+        presets[(currentIndex - 1 + presets.count) % presets.count]
     }
 
-    private var indexCounterText: String {
-        String(format: "%02d / %02d", currentIndex + 1, presets.count)
+    /// Preset currently being revealed underneath the finger during a drag.
+    private var incomingPreset: FilmFilterPreset? {
+        if swipeProgress < -0.001 {
+            return nextPreset
+        } else if swipeProgress > 0.001 {
+            return previousPreset
+        }
+        return nil
+    }
+
+    private var absoluteProgress: CGFloat {
+        min(max(abs(swipeProgress), 0), 1)
+    }
+
+    private func indexCounterText(for index: Int) -> String {
+        String(format: "%02d / %02d", index + 1, presets.count)
+    }
+
+    private var incomingIndex: Int {
+        if swipeProgress < 0 {
+            return (currentIndex + 1) % presets.count
+        }
+        return (currentIndex - 1 + presets.count) % presets.count
     }
 
     var body: some View {
-        ZStack {
-            heroBackgroundLayer
-                .ignoresSafeArea()
+        GeometryReader { outerProxy in
+            let viewportWidth = max(outerProxy.size.width, 1)
 
-            VStack(spacing: 0) {
-                floatingTopBar
-                    .padding(.top, 8)
+            ZStack {
+                heroBackgroundLayer
+                    .ignoresSafeArea()
 
-                Spacer()
+                VStack(spacing: 0) {
+                    floatingTopBar
+                        .padding(.top, 8)
 
-                editorialBottomStage
-                    .padding(.bottom, 16)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 24, coordinateSpace: .local)
-                .onEnded { value in
-                    let dx = value.translation.width
-                    let dy = value.translation.height
-                    guard abs(dx) > abs(dy) else { return }
+                    Spacer()
 
-                    let predictedDX = value.predictedEndTranslation.width
-                    guard abs(dx) > 36 || abs(predictedDX) > 90 else { return }
-
-                    if dx < 0 {
-                        advancePreset(by: 1)
-                    } else {
-                        advancePreset(by: -1)
-                    }
+                    editorialBottomStage
+                        .padding(.bottom, 16)
                 }
-        )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 10, coordinateSpace: .local)
+                    .onChanged { value in
+                        handleDragChanged(value, viewportWidth: viewportWidth)
+                    }
+                    .onEnded { value in
+                        handleDragEnded(value, viewportWidth: viewportWidth)
+                    }
+            )
+        }
         .onAppear {
             showcase.loadIfNeeded()
         }
     }
 
-    private func advancePreset(by delta: Int) {
-        let count = presets.count
-        guard count > 0 else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        withAnimation(.easeInOut(duration: 0.28)) {
-            currentIndex = (currentIndex + delta + count) % count
+    // MARK: - Interactive Gesture Physics
+
+    private func handleDragChanged(_ value: DragGesture.Value, viewportWidth: CGFloat) {
+        let dx = value.translation.width
+        let dy = value.translation.height
+
+        if !isDraggingHorizontally {
+            // Wait until direction is clearly horizontal before engaging the optical wipe.
+            guard abs(dx) > 10, abs(dx) > abs(dy) * 1.15 else { return }
+
+            // If a previous spring completion was still settling, finalize it immediately
+            // so rapid-fire swiping feels instantaneous with zero stutter.
+            if pendingCommitDelta != 0 {
+                commitPendingTransitionImmediately()
+            }
+            isDraggingHorizontally = true
+            crossedCommitThreshold = false
+        }
+
+        // Map an 82%-width thumb sweep to a full 100% edge-to-edge optical curtain wipe.
+        let travelDistance = viewportWidth * 0.82
+        let rawProgress = dx / travelDistance
+        let clamped = min(max(rawProgress, -1.0), 1.0)
+        swipeProgress = clamped
+
+        let absP = abs(clamped)
+        if absP >= 0.26 && !crossedCommitThreshold {
+            crossedCommitThreshold = true
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.75)
+        } else if absP < 0.20 && crossedCommitThreshold {
+            crossedCommitThreshold = false
         }
     }
 
-    // MARK: - Full-Bleed Live Hero Canvas
+    private func handleDragEnded(_ value: DragGesture.Value, viewportWidth: CGFloat) {
+        guard isDraggingHorizontally else { return }
+        isDraggingHorizontally = false
+        crossedCommitThreshold = false
+
+        let dx = value.translation.width
+        let predictedDX = value.predictedEndTranslation.width
+        let absP = abs(swipeProgress)
+        let shouldCommit = absP >= 0.26 || abs(predictedDX) > viewportWidth * 0.36
+
+        if shouldCommit {
+            let delta = (swipeProgress < 0 || (swipeProgress == 0 && dx < 0)) ? 1 : -1
+            let targetProgress: CGFloat = delta > 0 ? -1.0 : 1.0
+
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+
+            pendingCommitDelta = delta
+            swipeGeneration += 1
+            let capturedGeneration = swipeGeneration
+            let count = presets.count
+
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                swipeProgress = targetProgress
+            } completion: {
+                guard self.swipeGeneration == capturedGeneration else { return }
+                self.currentIndex = (self.currentIndex + delta + count) % count
+                self.pendingCommitDelta = 0
+                self.swipeProgress = 0
+            }
+        } else {
+            swipeGeneration += 1
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+                swipeProgress = 0
+            }
+        }
+    }
+
+    private func commitPendingTransitionImmediately() {
+        let count = presets.count
+        guard count > 0, pendingCommitDelta != 0 else { return }
+        currentIndex = (currentIndex + pendingCommitDelta + count) % count
+        pendingCommitDelta = 0
+        swipeGeneration += 1
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            swipeProgress = 0
+        }
+    }
+
+    // MARK: - Full-Bleed Live Optical Curtain Hero
 
     private var heroBackgroundLayer: some View {
         GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            let progress = absoluteProgress
+            let isSwipingLeft = swipeProgress < 0
+
+            // Subtle optical lens breathing synchronized across both layers so they stay
+            // pixel-locked across the live split seam.
+            let breathScale: CGFloat = 1.0 + sin(progress * .pi) * 0.024
+
+            // Seam sweeps right-to-left when swiping left, left-to-right when swiping right.
+            let seamX: CGFloat = isSwipingLeft
+                ? width * (1.0 - progress)
+                : width * progress
+
+            let seamIntensity = sin(progress * .pi)
+
             ZStack {
                 DarkroomTheme.canvasBackground
 
-                if let heroImage {
-                    Image(uiImage: heroImage)
+                // Base (current) film stock layer
+                if let baseImage = showcase.image(for: activePreset) {
+                    Image(uiImage: baseImage)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .frame(width: width, height: height)
+                        .scaleEffect(breathScale)
                         .clipped()
-                        .id(heroRenderKey)
-                        .transition(.opacity)
                 }
 
+                // Incoming film stock layer peeled across the lens directly under the finger
+                if let incoming = incomingPreset,
+                   progress > 0.001,
+                   let incomingImage = showcase.image(for: incoming) {
+                    let revealWidth = max(0, width * progress)
+
+                    Image(uiImage: incomingImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: width, height: height)
+                        .scaleEffect(breathScale)
+                        .clipped()
+                        .mask(alignment: isSwipingLeft ? .trailing : .leading) {
+                            Rectangle()
+                                .frame(width: revealWidth, height: height)
+                        }
+                }
+
+                // Luminous amber darkroom shutter / film-burn light-leak seam at the split edge
+                if progress > 0.004 && progress < 0.996 {
+                    opticalShutterSeam(height: height, intensity: seamIntensity)
+                        .position(x: seamX, y: height * 0.5)
+                        .allowsHitTesting(false)
+                }
+
+                // Subtle top scrim for status bar & brand legibility
                 VStack(spacing: 0) {
                     LinearGradient(
                         colors: [
@@ -104,11 +246,12 @@ struct EmptyCanvasView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: proxy.size.height * 0.24)
+                    .frame(height: height * 0.24)
 
                     Spacer()
                 }
 
+                // Continuous bottom darkroom fade
                 VStack(spacing: 0) {
                     Spacer()
 
@@ -123,10 +266,46 @@ struct EmptyCanvasView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: proxy.size.height * 0.46)
+                    .frame(height: height * 0.46)
                 }
             }
-            .animation(.easeInOut(duration: 0.30), value: heroRenderKey)
+            .animation(.easeInOut(duration: 0.25), value: showcase.hasRendered(activePreset))
+        }
+    }
+
+    /// Warm amber-gold optical light-leak & fine specular filament riding the split wipe edge.
+    private func opticalShutterSeam(height: CGFloat, intensity: CGFloat) -> some View {
+        ZStack {
+            // Soft amber film-burn halo straddling the seam
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: Color(hex: 0xE8822A).opacity(0.24 * intensity), location: 0.30),
+                    .init(color: Color(hex: 0xF8CC6C).opacity(0.58 * intensity), location: 0.50),
+                    .init(color: Color(hex: 0xE8822A).opacity(0.24 * intensity), location: 0.70),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: 68, height: height)
+            .blendMode(.screen)
+
+            // Crisp luminous glass filament edge
+            Rectangle()
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.15 * intensity),
+                            Color(hex: 0xFFE9B3).opacity(0.95 * intensity),
+                            Color.white.opacity(0.20 * intensity)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .frame(width: 1.5, height: height)
+                .shadow(color: DarkroomTheme.accent.opacity(0.85 * intensity), radius: 8, x: 0, y: 0)
         }
     }
 
@@ -171,43 +350,23 @@ struct EmptyCanvasView: View {
     // MARK: - Editorial Bottom Stage
 
     private var editorialBottomStage: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(Color(hex: activePreset.swatchHex))
-                        .frame(width: 6, height: 6)
+        let progress = absoluteProgress
+        let direction: CGFloat = swipeProgress < 0 ? -1.0 : 1.0
+        let outgoingOpacity = Double(max(0, 1.0 - progress * 1.65))
+        let incomingOpacity = Double(max(0, (progress - 0.22) / 0.78))
 
-                    Text("\(activePreset.codeBadge) · \(activePreset.brandLine)")
-                        .font(DarkroomTheme.monoBadgeFont)
-                        .tracking(0.9)
-                        .foregroundStyle(DarkroomTheme.accent)
+        return VStack(alignment: .leading, spacing: 20) {
+            ZStack(alignment: .leading) {
+                stockReadoutBlock(preset: activePreset, index: currentIndex)
+                    .opacity(outgoingOpacity)
+                    .offset(x: direction * progress * 44)
 
-                    Spacer()
-
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 9, weight: .semibold))
-                        Text(indexCounterText)
-                            .font(DarkroomTheme.monoBadgeFont)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                    }
-                    .foregroundStyle(DarkroomTheme.textPrimary.opacity(0.48))
+                if let incoming = incomingPreset, progress > 0.01 {
+                    stockReadoutBlock(preset: incoming, index: incomingIndex)
+                        .opacity(incomingOpacity)
+                        .offset(x: -direction * (1.0 - progress) * 44)
                 }
-
-                Text(activePreset.name)
-                    .font(.system(size: 32, weight: .bold, design: .default))
-                    .tracking(-0.8)
-                    .foregroundStyle(DarkroomTheme.textPrimary)
-
-                Text(activePreset.subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(DarkroomTheme.textPrimary.opacity(0.68))
             }
-            .id(activePreset.id)
-            .transition(.opacity)
-            .animation(.easeOut(duration: 0.22), value: activePreset.id)
             .padding(.horizontal, 20)
 
             HStack(spacing: 10) {
@@ -271,6 +430,42 @@ struct EmptyCanvasView: View {
                 .accessibilityLabel("Open sample photo in editor")
             }
             .padding(.horizontal, 20)
+        }
+    }
+
+    private func stockReadoutBlock(preset: FilmFilterPreset, index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color(hex: preset.swatchHex))
+                    .frame(width: 6, height: 6)
+
+                Text("\(preset.codeBadge) · \(preset.brandLine)")
+                    .font(DarkroomTheme.monoBadgeFont)
+                    .tracking(0.9)
+                    .foregroundStyle(DarkroomTheme.accent)
+
+                Spacer()
+
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(indexCounterText(for: index))
+                        .font(DarkroomTheme.monoBadgeFont)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .foregroundStyle(DarkroomTheme.textPrimary.opacity(0.48))
+            }
+
+            Text(preset.name)
+                .font(.system(size: 32, weight: .bold, design: .default))
+                .tracking(-0.8)
+                .foregroundStyle(DarkroomTheme.textPrimary)
+
+            Text(preset.subtitle)
+                .font(.subheadline)
+                .foregroundStyle(DarkroomTheme.textPrimary.opacity(0.68))
         }
     }
 }
