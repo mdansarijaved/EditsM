@@ -137,7 +137,6 @@ nonisolated struct FilmFilterPreset: Identifiable, Hashable, Sendable {
     let name: String
     let brandLine: String
     let codeBadge: String
-    let subtitle: String
     let categories: [FilmCategory]
     let swatchHex: UInt32
     let recipe: FilmRecipe
@@ -155,7 +154,6 @@ nonisolated struct FilmFilterPreset: Identifiable, Hashable, Sendable {
         name: "Original",
         brandLine: "RAW",
         codeBadge: "OFF",
-        subtitle: "Unmodified photo",
         categories: [.all],
         swatchHex: 0x8E8E93,
         recipe: .identity

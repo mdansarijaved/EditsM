@@ -628,10 +628,6 @@ struct EmptyCanvasView: View {
                 .font(.system(size: 32, weight: .bold, design: .default))
                 .tracking(-0.8)
                 .foregroundStyle(DarkroomTheme.textPrimary)
-
-            Text(preset.subtitle)
-                .font(.subheadline)
-                .foregroundStyle(DarkroomTheme.textPrimary.opacity(0.68))
         }
     }
 }

@@ -29,7 +29,6 @@ nonisolated enum FilmFilterCatalog {
         name: "Portrait 400",
         brandLine: "GOLD SERIES",
         codeBadge: "P400",
-        subtitle: "Warm skin tones, soft pastel highlights",
         categories: [.gold],
         swatchHex: 0xE6B87A,
         recipe: FilmRecipe(
@@ -66,7 +65,6 @@ nonisolated enum FilmFilterCatalog {
         name: "Sun 200",
         brandLine: "GOLD SERIES",
         codeBadge: "G200",
-        subtitle: "Sunny golden warmth, nostalgic glow",
         categories: [.gold],
         swatchHex: 0xF0B429,
         recipe: FilmRecipe(
@@ -106,7 +104,6 @@ nonisolated enum FilmFilterCatalog {
         name: "Vivid 100",
         brandLine: "GOLD SERIES",
         codeBadge: "E100",
-        subtitle: "Rich saturation, crisp fine grain",
         categories: [.gold],
         swatchHex: 0xE54D2E,
         recipe: FilmRecipe(
@@ -141,7 +138,6 @@ nonisolated enum FilmFilterCatalog {
         name: "Max 400",
         brandLine: "GOLD SERIES",
         codeBadge: "U400",
-        subtitle: "Warm punchy everyday color film",
         categories: [.gold],
         swatchHex: 0xF59E0B,
         recipe: FilmRecipe(
@@ -177,7 +173,6 @@ nonisolated enum FilmFilterCatalog {
         name: "Noir 400",
         brandLine: "GOLD SERIES",
         codeBadge: "TX400",
-        subtitle: "High-contrast classic silver grain B&W",
         categories: [.gold, .blackAndWhite],
         swatchHex: 0xD4D4D8,
         recipe: FilmRecipe(
@@ -207,7 +202,6 @@ nonisolated enum FilmFilterCatalog {
         name: "Chrome 50",
         brandLine: "SLIDE FILM",
         codeBadge: "V50",
-        subtitle: "Vivid slide film, lush greens & skies",
         categories: [.film],
         swatchHex: 0x2EB872,
         recipe: FilmRecipe(
@@ -242,7 +236,6 @@ nonisolated enum FilmFilterCatalog {
         name: "Daylight 400",
         brandLine: "COLOR FILM",
         codeBadge: "S400",
-        subtitle: "Cool green shadows, analog everyday tone",
         categories: [.film],
         swatchHex: 0x3BB273,
         recipe: FilmRecipe(
@@ -278,7 +271,6 @@ nonisolated enum FilmFilterCatalog {
         name: "Tungsten",
         brandLine: "CINE FILM",
         codeBadge: "800T",
-        subtitle: "Cool cyan shadows & warm halation glow",
         categories: [.film],
         swatchHex: 0x38BDF8,
         recipe: FilmRecipe(
@@ -316,7 +308,6 @@ nonisolated enum FilmFilterCatalog {
         name: "Silver 400",
         brandLine: "MONO FILM",
         codeBadge: "HP5",
-        subtitle: "Smooth matte monochrome, wide latitude",
         categories: [.film, .blackAndWhite],
         swatchHex: 0xA1A1AA,
         recipe: FilmRecipe(
@@ -346,7 +337,6 @@ nonisolated enum FilmFilterCatalog {
         name: "Instant 600",
         brandLine: "INSTANT",
         codeBadge: "I600",
-        subtitle: "Vintage matte fade & creamy highlights",
         categories: [.film],
         swatchHex: 0xE8D5B7,
         recipe: FilmRecipe(

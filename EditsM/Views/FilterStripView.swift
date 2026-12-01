@@ -99,10 +99,9 @@ struct FilterStripView: View {
 
             Spacer(minLength: 8)
 
-            Text(selectedPreset.subtitle)
-                .font(.caption)
+            Text(selectedPreset.codeBadge)
+                .font(DarkroomTheme.monoBadgeFont)
                 .foregroundStyle(DarkroomTheme.textSecondary)
-                .lineLimit(1)
         }
         .padding(.horizontal, 16)
     }
