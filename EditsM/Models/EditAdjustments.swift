@@ -4,6 +4,7 @@ nonisolated enum AdjustmentTool: String, CaseIterable, Identifiable, Hashable, S
     case exposure
     case contrast
     case warmth
+    case glitter
 
     var id: String { rawValue }
 
@@ -15,6 +16,8 @@ nonisolated enum AdjustmentTool: String, CaseIterable, Identifiable, Hashable, S
             return "Contrast"
         case .warmth:
             return "Warmth"
+        case .glitter:
+            return "Glitter"
         }
     }
 
@@ -26,6 +29,8 @@ nonisolated enum AdjustmentTool: String, CaseIterable, Identifiable, Hashable, S
             return "circle.lefthalf.filled"
         case .warmth:
             return "thermometer.medium"
+        case .glitter:
+            return "sparkles"
         }
     }
 
@@ -37,6 +42,8 @@ nonisolated enum AdjustmentTool: String, CaseIterable, Identifiable, Hashable, S
             return 0.8...1.25
         case .warmth:
             return -1.0...1.0
+        case .glitter:
+            return 0.0...1.0
         }
     }
 
@@ -47,6 +54,8 @@ nonisolated enum AdjustmentTool: String, CaseIterable, Identifiable, Hashable, S
         case .contrast:
             return 1.0
         case .warmth:
+            return 0.0
+        case .glitter:
             return 0.0
         }
     }
@@ -62,6 +71,8 @@ nonisolated struct EditAdjustments: Hashable, Sendable {
     var contrast: Double = 1.0
     /// Warmth offset (`-1.0...1.0`), mapped to ±1400K white-balance shift.
     var warmth: Double = 0.0
+    /// Additional 4-point optical glitter strength on small lights (`0.0...1.0`).
+    var glitter: Double = 0.0
     /// Grain override offset (`-1.0...1.0`) added to the scaled preset grain.
     var grainOffset: Double = 0.0
 
@@ -71,6 +82,7 @@ nonisolated struct EditAdjustments: Hashable, Sendable {
         abs(exposure) > 0.001
             || abs(contrast - 1.0) > 0.001
             || abs(warmth) > 0.001
+            || abs(glitter) > 0.005
     }
 
     var hasGrainOverride: Bool {
@@ -97,6 +109,8 @@ nonisolated struct EditAdjustments: Hashable, Sendable {
             return contrast
         case .warmth:
             return warmth
+        case .glitter:
+            return glitter
         }
     }
 
@@ -109,6 +123,8 @@ nonisolated struct EditAdjustments: Hashable, Sendable {
             contrast = clamped
         case .warmth:
             warmth = clamped
+        case .glitter:
+            glitter = clamped
         }
     }
 
@@ -124,6 +140,7 @@ nonisolated struct EditAdjustments: Hashable, Sendable {
         exposure = 0.0
         contrast = 1.0
         warmth = 0.0
+        glitter = 0.0
     }
 
     func formattedValue(for tool: AdjustmentTool) -> String {
@@ -139,6 +156,8 @@ nonisolated struct EditAdjustments: Hashable, Sendable {
             let scaled = Int((warmth * 100.0).rounded())
             if scaled == 0 { return "0" }
             return String(format: "%+d", scaled)
+        case .glitter:
+            return "\(Int((glitter * 100.0).rounded()))%"
         }
     }
 }

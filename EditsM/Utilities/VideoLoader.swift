@@ -159,13 +159,15 @@ nonisolated enum VideoLoader {
             }
 
             let seedOffset = FilmFilterEngine.cinemaGrainSeedOffset(for: request.compositionTime)
+            let timeSeconds = request.compositionTime.isNumeric ? max(0, request.compositionTime.seconds) : 0
             let output: CIImage
             if isHDR {
                 output = engine.applyHDRVideoPipeline(
                     to: source,
                     recipe: snapshot.recipe,
                     adjustments: snapshot.adjustments,
-                    grainSeedOffset: seedOffset
+                    grainSeedOffset: seedOffset,
+                    videoTimeSeconds: timeSeconds
                 )
             } else {
                 output = engine.applyPipeline(
@@ -173,7 +175,8 @@ nonisolated enum VideoLoader {
                     recipe: snapshot.recipe,
                     adjustments: snapshot.adjustments,
                     grainSeedOffset: seedOffset,
-                    isVideo: true
+                    isVideo: true,
+                    videoTimeSeconds: timeSeconds
                 )
             }
             request.finish(with: output, context: engine.ciContext)

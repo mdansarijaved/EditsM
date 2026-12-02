@@ -10,6 +10,7 @@ nonisolated enum FilmFilterCatalog {
         vivid100,
         max400,
         noir400,
+        glitter400,
         chrome50,
         daylight400,
         tungsten800T,
@@ -196,6 +197,46 @@ nonisolated enum FilmFilterCatalog {
     )
 
     // MARK: - Classic Film Collection
+
+    static let glitter400 = FilmFilterPreset(
+        id: "film_glitter_400",
+        name: "Glitter 400",
+        brandLine: "STAR FILM",
+        codeBadge: "STAR",
+        categories: [.film],
+        swatchHex: 0xF9DF8B,
+        recipe: FilmRecipe(
+            exposureEV: 0.04,
+            temperatureShift: 240,
+            tintShift: 6,
+            toneCurve: FilmToneCurve(
+                p0: TonePoint(0.0, 0.036),
+                p1: TonePoint(0.25, 0.254),
+                p2: TonePoint(0.50, 0.518),
+                p3: TonePoint(0.75, 0.782),
+                p4: TonePoint(1.0, 0.975)
+            ),
+            saturation: 1.04,
+            vibrance: 0.14,
+            contrast: 1.02,
+            highlights: 0.94,
+            shadows: 0.10,
+            colorMatrix: ColorChannelMatrix(
+                rVector: RGBTriplet(r: 1.02, g: 0.01, b: 0.0),
+                gVector: RGBTriplet(r: 0.0, g: 1.00, b: 0.01),
+                bVector: RGBTriplet(r: 0.01, g: 0.0, b: 0.99),
+                bias: RGBTriplet(r: 0.008, g: 0.004, b: 0.010)
+            ),
+            halationIntensity: 0.14,
+            halationRadiusFraction: 0.012,
+            halationWarmth: 0.42,
+            glitterIntensity: 0.85,
+            grainAmount: 0.20,
+            grainSize: 0.90,
+            vignetteIntensity: 0.24,
+            vignetteRadius: 1.65
+        )
+    )
 
     static let chrome50 = FilmFilterPreset(
         id: "film_chrome_50",

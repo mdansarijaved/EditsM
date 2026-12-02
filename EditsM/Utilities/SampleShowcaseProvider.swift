@@ -27,6 +27,7 @@ final class SampleShowcaseProvider {
     static let heroSwipePresets: [FilmFilterPreset] = [
         FilmFilterCatalog.sun200,
         FilmFilterCatalog.portrait400,
+        FilmFilterCatalog.glitter400,
         FilmFilterCatalog.vivid100,
         FilmFilterCatalog.max400,
         FilmFilterCatalog.noir400,

@@ -202,14 +202,16 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         to inputImage: CIImage,
         recipe: FilmRecipe,
         adjustments: EditAdjustments,
-        grainSeedOffset: CGPoint
+        grainSeedOffset: CGPoint,
+        videoTimeSeconds: Double = 0
     ) -> CIImage {
         applyHDRSplitPipeline(
             to: inputImage,
             recipe: recipe,
             adjustments: adjustments,
             grainSeedOffset: grainSeedOffset,
-            isVideo: true
+            isVideo: true,
+            videoTimeSeconds: videoTimeSeconds
         )
     }
 
@@ -220,7 +222,8 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         recipe: FilmRecipe,
         adjustments: EditAdjustments,
         grainSeedOffset: CGPoint = .zero,
-        isVideo: Bool = false
+        isVideo: Bool = false,
+        videoTimeSeconds: Double = 0
     ) -> CIImage {
         let extent = inputImage.extent
         guard !extent.isEmpty else { return inputImage }
@@ -260,7 +263,20 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
             )
         }
 
-        // 3. Apply perceptual dual-octave silver-halide grain last so contrast doesn't crush it.
+        // 3. Apply 4-point optical cross-star glitters onto small bright point lights before film grain.
+        let rawGlitter = min(max(recipe.glitterIntensity * clampedIntensity + adjustments.glitter, 0.0), 1.0)
+        if rawGlitter > 0.005 {
+            let angleJitter = isVideo ? sin(videoTimeSeconds * 2.2) * 2.0 : 0.0
+            let twinkleMultiplier = isVideo ? (0.90 + 0.10 * sin(videoTimeSeconds * 6.0)) : 1.0
+            current = applyOpticalGlitter(
+                to: current,
+                intensity: rawGlitter * twinkleMultiplier,
+                extent: extent,
+                angleJitterDegrees: angleJitter
+            )
+        }
+
+        // 4. Apply perceptual dual-octave silver-halide grain last so contrast doesn't crush it.
         let rawGrain = min(max(recipe.grainAmount * clampedIntensity + adjustments.grainOffset, 0.0), 1.0)
         // Temporal motion amplifies perceived grain; calibrate video gently so it stays velvety, never shaky.
         let effectiveGrain = isVideo ? rawGrain * 0.72 : rawGrain
@@ -285,7 +301,8 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         recipe: FilmRecipe,
         adjustments: EditAdjustments,
         grainSeedOffset: CGPoint,
-        isVideo: Bool
+        isVideo: Bool,
+        videoTimeSeconds: Double = 0
     ) -> CIImage {
         let extent = inputImage.extent
         guard !extent.isEmpty else { return inputImage }
@@ -311,13 +328,14 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         clampExcess.maxComponents = CIVector(x: 16, y: 16, z: 16, w: 1)
         let hdrExcess = (clampExcess.outputImage ?? inputImage).cropped(to: extent)
 
-        // 2. Grade SDR [0, 1] with the complete analog film recipe + tone curve + grain.
+        // 2. Grade SDR [0, 1] with the complete analog film recipe + tone curve + glitter + grain.
         let gradedSDR = applyPipeline(
             to: sdrBase,
             recipe: recipe,
             adjustments: adjustments,
             grainSeedOffset: grainSeedOffset,
-            isVideo: isVideo
+            isVideo: isVideo,
+            videoTimeSeconds: videoTimeSeconds
         )
 
         // 3. Grade HDR specular excess (> 1.0) using strictly linear non-clamping stages
@@ -643,6 +661,179 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         screenBlend.inputImage = halo
         screenBlend.backgroundImage = image
         return screenBlend.outputImage?.cropped(to: extent) ?? image
+    }
+
+    /// Isolates small bright point lights via a Morphological White Top-Hat (`bright - dilate(erode(bright))`)
+    /// so large bright surfaces (skies, walls, shirts) stay untouched, then renders delicate 4-point
+    /// cross-screen diffraction star glitters in each light's natural hue.
+    private func applyOpticalGlitter(
+        to image: CIImage,
+        intensity: Double,
+        extent: CGRect,
+        angleJitterDegrees: Double = 0.0
+    ) -> CIImage {
+        let clampedIntensity = min(max(intensity, 0.0), 1.0)
+        guard clampedIntensity > 0.005 else { return image }
+
+        let longestEdge = max(extent.width, extent.height)
+
+        let toSRGB = CIFilter.linearToSRGBToneCurve()
+        toSRGB.inputImage = image
+        let srgb = (toSRGB.outputImage ?? image).cropped(to: extent)
+
+        // 1. High specular threshold with warm-bulb sensitivity so white & amber point lights qualify.
+        let threshold = 0.82
+        let lumMatrix = CIFilter.colorMatrix()
+        lumMatrix.inputImage = srgb
+        let lVec = CIVector(x: 0.36, y: 0.54, z: 0.10, w: 0)
+        lumMatrix.rVector = lVec
+        lumMatrix.gVector = lVec
+        lumMatrix.bVector = lVec
+        lumMatrix.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        lumMatrix.biasVector = CIVector(x: -threshold, y: -threshold, z: -threshold, w: 0)
+
+        let brightClamp = CIFilter.colorClamp()
+        brightClamp.inputImage = lumMatrix.outputImage ?? srgb
+        brightClamp.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
+        brightClamp.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
+
+        let scaleUp = 1.0 / (1.0 - threshold)
+        let brightGain = CIFilter.colorMatrix()
+        brightGain.inputImage = brightClamp.outputImage ?? srgb
+        brightGain.rVector = CIVector(x: scaleUp, y: 0, z: 0, w: 0)
+        brightGain.gVector = CIVector(x: 0, y: scaleUp, z: 0, w: 0)
+        brightGain.bVector = CIVector(x: 0, y: 0, z: scaleUp, w: 0)
+        brightGain.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        brightGain.biasVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+        let brightMask = (brightGain.outputImage ?? srgb).cropped(to: extent)
+
+        // 2. White Top-Hat small-light isolation: erode erases small pinpoint lights while preserving
+        //    large bright areas; dilate restores large areas (+ their sharp edges) so subtracting removes them.
+        let erodeRadius = Float(min(44.0, max(3.0, (longestEdge * 0.0115).rounded())))
+        let dilateRadius = erodeRadius * 1.45
+
+        let erode = CIFilter.morphologyMinimum()
+        erode.inputImage = brightMask.clampedToExtent()
+        erode.radius = erodeRadius
+        let eroded = (erode.outputImage ?? brightMask).cropped(to: extent)
+
+        let dilate = CIFilter.morphologyMaximum()
+        dilate.inputImage = eroded.clampedToExtent()
+        dilate.radius = dilateRadius
+        let largeBrightAreas = (dilate.outputImage ?? eroded).cropped(to: extent)
+
+        let negLarge = CIFilter.colorMatrix()
+        negLarge.inputImage = largeBrightAreas
+        negLarge.rVector = CIVector(x: -1.15, y: 0, z: 0, w: 0)
+        negLarge.gVector = CIVector(x: 0, y: -1.15, z: 0, w: 0)
+        negLarge.bVector = CIVector(x: 0, y: 0, z: -1.15, w: 0)
+        negLarge.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        negLarge.biasVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+
+        let subLarge = CIFilter.additionCompositing()
+        subLarge.inputImage = brightMask
+        subLarge.backgroundImage = negLarge.outputImage ?? largeBrightAreas
+        let topHat = (subLarge.outputImage ?? brightMask)
+            .cropped(to: extent)
+            .settingAlphaOne(in: extent)
+
+        let pointFloor = CIFilter.colorMatrix()
+        pointFloor.inputImage = topHat
+        let pfGain = 1.65 * clampedIntensity
+        pointFloor.rVector = CIVector(x: pfGain, y: 0, z: 0, w: 0)
+        pointFloor.gVector = CIVector(x: 0, y: pfGain, z: 0, w: 0)
+        pointFloor.bVector = CIVector(x: 0, y: 0, z: pfGain, w: 0)
+        pointFloor.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        pointFloor.biasVector = CIVector(x: -0.22 * pfGain, y: -0.22 * pfGain, z: -0.22 * pfGain, w: 0)
+
+        let pointClamp = CIFilter.colorClamp()
+        pointClamp.inputImage = pointFloor.outputImage ?? topHat
+        pointClamp.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
+        pointClamp.maxComponents = CIVector(x: 2.0, y: 2.0, z: 2.0, w: 1)
+        let pointLights = (pointClamp.outputImage ?? topHat).cropped(to: extent)
+
+        // Retain natural hue of each point light (warm lamp = gold star, cool LED = ice star).
+        let coloredPoints = CIFilter.multiplyCompositing()
+        coloredPoints.inputImage = pointLights
+        coloredPoints.backgroundImage = srgb
+        let sparkleSeeds = (coloredPoints.outputImage ?? pointLights).cropped(to: extent)
+
+        // 3. Dual-scale perpendicular 4-point cross-star diffraction rays + pinpoint diamond core.
+        let rayRadius = Float(max(4.0, longestEdge * (0.015 + 0.012 * clampedIntensity)))
+        let baseAngle = (25.0 + angleJitterDegrees) * .pi / 180.0
+
+        let rayA = CIFilter.motionBlur()
+        rayA.inputImage = sparkleSeeds.clampedToExtent()
+        rayA.radius = rayRadius
+        rayA.angle = Float(baseAngle)
+
+        let rayB = CIFilter.motionBlur()
+        rayB.inputImage = sparkleSeeds.clampedToExtent()
+        rayB.radius = rayRadius
+        rayB.angle = Float(baseAngle + .pi / 2.0)
+
+        let innerRadius = rayRadius * 0.36
+        let innerA = CIFilter.motionBlur()
+        innerA.inputImage = sparkleSeeds.clampedToExtent()
+        innerA.radius = innerRadius
+        innerA.angle = Float(baseAngle)
+
+        let innerB = CIFilter.motionBlur()
+        innerB.inputImage = sparkleSeeds.clampedToExtent()
+        innerB.radius = innerRadius
+        innerB.angle = Float(baseAngle + .pi / 2.0)
+
+        let coreGlow = CIFilter.gaussianBlur()
+        coreGlow.inputImage = sparkleSeeds.clampedToExtent()
+        coreGlow.radius = Float(max(1.0, longestEdge * 0.0018))
+
+        let longCross = addClampedAlphaOne(
+            rayA.outputImage ?? sparkleSeeds,
+            rayB.outputImage ?? sparkleSeeds,
+            extent: extent
+        )
+        let shortCross = addClampedAlphaOne(
+            innerA.outputImage ?? sparkleSeeds,
+            innerB.outputImage ?? sparkleSeeds,
+            extent: extent
+        )
+        let fullStar = addClampedAlphaOne(
+            addClampedAlphaOne(longCross, shortCross, extent: extent),
+            coreGlow.outputImage ?? sparkleSeeds,
+            extent: extent
+        )
+
+        let rayBoost = CIFilter.colorMatrix()
+        rayBoost.inputImage = fullStar
+        let boost = 2.65 * (0.48 + 0.52 * clampedIntensity)
+        rayBoost.rVector = CIVector(x: boost * 1.05, y: 0, z: 0, w: 0)
+        rayBoost.gVector = CIVector(x: 0, y: boost * 1.01, z: 0, w: 0)
+        rayBoost.bVector = CIVector(x: 0, y: 0, z: boost * 0.96, w: 0)
+        rayBoost.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        rayBoost.biasVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+
+        let clampStars = CIFilter.colorClamp()
+        clampStars.inputImage = rayBoost.outputImage ?? fullStar
+        clampStars.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
+        clampStars.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
+
+        let screen = CIFilter.screenBlendMode()
+        screen.inputImage = (clampStars.outputImage ?? fullStar).cropped(to: extent)
+        screen.backgroundImage = srgb
+        let combinedSRGB = (screen.outputImage ?? srgb).cropped(to: extent)
+
+        let toLinear = CIFilter.sRGBToneCurveToLinear()
+        toLinear.inputImage = combinedSRGB
+        return (toLinear.outputImage ?? image).cropped(to: extent)
+    }
+
+    private func addClampedAlphaOne(_ top: CIImage, _ bottom: CIImage, extent: CGRect) -> CIImage {
+        let filter = CIFilter.additionCompositing()
+        filter.inputImage = top.cropped(to: extent)
+        filter.backgroundImage = bottom.cropped(to: extent)
+        return (filter.outputImage ?? bottom)
+            .cropped(to: extent)
+            .settingAlphaOne(in: extent)
     }
 
     /// Generates authentic dual-octave silver-halide film grain blended in perceptual sRGB space.

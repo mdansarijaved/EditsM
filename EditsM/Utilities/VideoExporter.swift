@@ -126,6 +126,7 @@ nonisolated enum VideoExporter {
         let baseComposition = try await AVVideoComposition.videoComposition(with: asset) { request in
             let source = request.sourceImage
             let seedOffset = FilmFilterEngine.cinemaGrainSeedOffset(for: request.compositionTime)
+            let timeSeconds = request.compositionTime.isNumeric ? max(0, request.compositionTime.seconds) : 0
 
             let output: CIImage
             if isHDR {
@@ -133,7 +134,8 @@ nonisolated enum VideoExporter {
                     to: source,
                     recipe: recipe,
                     adjustments: adjustments,
-                    grainSeedOffset: seedOffset
+                    grainSeedOffset: seedOffset,
+                    videoTimeSeconds: timeSeconds
                 )
             } else {
                 output = engine.applyPipeline(
@@ -141,7 +143,8 @@ nonisolated enum VideoExporter {
                     recipe: recipe,
                     adjustments: adjustments,
                     grainSeedOffset: seedOffset,
-                    isVideo: true
+                    isVideo: true,
+                    videoTimeSeconds: timeSeconds
                 )
             }
             request.finish(with: output, context: engine.ciContext)

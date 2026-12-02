@@ -153,7 +153,7 @@ struct OnboardingGuideView: View {
             slideCopy(
                 kicker: "STEP 01 · FILM STOCKS",
                 title: "Handcrafted Analog Color",
-                subtitle: "Explore 10 curated film looks—from warm golden portraits to tungsten cinema halation and rich silver B&W."
+                subtitle: "Explore 11 curated film looks—from warm golden portraits and sparkling star-filter glints to tungsten halation and silver B&W."
             )
 
             Spacer(minLength: 12)

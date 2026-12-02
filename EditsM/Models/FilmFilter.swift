@@ -117,6 +117,8 @@ nonisolated struct FilmRecipe: Hashable, Sendable {
     var halationRadiusFraction: Double = 0.014
     /// Warm amber-red tint applied to halation bloom highlights.
     var halationWarmth: Double = 0.35
+    /// 4-point optical cross-star glitter strength on small bright point lights (`0.0...1.0`).
+    var glitterIntensity: Double = 0.0
     /// Organic film grain strength (`0.0...1.0`).
     var grainAmount: Double = 0.0
     /// Relative grain particle coarseness (`0.6` ultra-fine, `1.0` medium 400-speed, `1.35` chunky).
