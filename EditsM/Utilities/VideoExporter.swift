@@ -20,9 +20,10 @@ nonisolated enum VideoExportError: LocalizedError, Sendable {
 
 nonisolated enum VideoExporter {
     /// Renders the video at full native quality with AmberRoll's Core Image film pipeline
-    /// and living per-frame 35mm grain, preserving original audio and orientation.
+    /// and 24fps 35mm grain, preserving original audio, orientation, and 10-bit BT.2020 HDR.
     static func exportVideo(
         sourceURL: URL,
+        hdrTransferFunction: String?,
         presetName: String,
         recipe: FilmRecipe,
         adjustments: EditAdjustments,
@@ -30,11 +31,14 @@ nonisolated enum VideoExporter {
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
         let asset = AVURLAsset(url: sourceURL)
+        let isHDR = hdrTransferFunction != nil
 
-        guard let session = AVAssetExportSession(
-            asset: asset,
-            presetName: AVAssetExportPresetHighestQuality
-        ) else {
+        // Preserve 10-bit HEVC HDR (HLG/PQ) when source video is HDR; use standard highest quality for SDR.
+        let exportPreset = isHDR ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetHighestQuality
+        let session = AVAssetExportSession(asset: asset, presetName: exportPreset)
+            ?? AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality)
+
+        guard let session else {
             throw VideoExportError.sessionCreationFailed
         }
 
@@ -44,6 +48,7 @@ nonisolated enum VideoExporter {
         if needsFiltering {
             let composition = try await makeFrozenExportComposition(
                 for: asset,
+                hdrTransferFunction: hdrTransferFunction,
                 recipe: recipe,
                 adjustments: adjustments,
                 engine: engine
@@ -55,7 +60,11 @@ nonisolated enum VideoExporter {
 
         let outputFileType: AVFileType
         let fileExtension: String
-        if #available(iOS 18.0, *) {
+        if isHDR {
+            // QuickTime .mov is Apple's native container for 10-bit HEVC BT.2020 HDR in iOS Photos.
+            outputFileType = .mov
+            fileExtension = "mov"
+        } else if #available(iOS 18.0, *) {
             let compatibleTypes = await session.compatibleFileTypes
             if compatibleTypes.contains(.mp4) {
                 outputFileType = .mp4
@@ -107,23 +116,46 @@ nonisolated enum VideoExporter {
 
     private static func makeFrozenExportComposition(
         for asset: AVAsset,
+        hdrTransferFunction: String?,
         recipe: FilmRecipe,
         adjustments: EditAdjustments,
         engine: FilmFilterEngine
     ) async throws -> AVVideoComposition {
-        try await AVVideoComposition.videoComposition(with: asset) { request in
+        let isHDR = hdrTransferFunction != nil
+
+        let baseComposition = try await AVVideoComposition.videoComposition(with: asset) { request in
             let source = request.sourceImage
             let seedOffset = FilmFilterEngine.cinemaGrainSeedOffset(for: request.compositionTime)
 
-            let output = engine.applyPipeline(
-                to: source,
-                recipe: recipe,
-                adjustments: adjustments,
-                grainSeedOffset: seedOffset,
-                isVideo: true
-            )
+            let output: CIImage
+            if isHDR {
+                output = engine.applyHDRVideoPipeline(
+                    to: source,
+                    recipe: recipe,
+                    adjustments: adjustments,
+                    grainSeedOffset: seedOffset
+                )
+            } else {
+                output = engine.applyPipeline(
+                    to: source,
+                    recipe: recipe,
+                    adjustments: adjustments,
+                    grainSeedOffset: seedOffset,
+                    isVideo: true
+                )
+            }
             request.finish(with: output, context: engine.ciContext)
         }
+
+        if let transferFunction = hdrTransferFunction,
+           let mutable = baseComposition.mutableCopy() as? AVMutableVideoComposition {
+            mutable.colorPrimaries = AVVideoColorPrimaries_ITU_R_2020
+            mutable.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_2020
+            mutable.colorTransferFunction = transferFunction
+            return mutable
+        }
+
+        return baseComposition
     }
 
     @available(iOS, deprecated: 18.0)

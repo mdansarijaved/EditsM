@@ -91,6 +91,8 @@ nonisolated enum VideoLoader {
         let naturalSize = try await track.load(.naturalSize)
         let preferredTransform = try await track.load(.preferredTransform)
         let duration = try await asset.load(.duration)
+        let formatDescriptions = try await track.load(.formatDescriptions)
+        let hdrTransfer = detectHDRTransferFunction(from: formatDescriptions)
 
         let orientedRect = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform)
         let orientedSize = CGSize(
@@ -111,18 +113,42 @@ nonisolated enum VideoLoader {
             url: url,
             thumbnailSourceImage: posterImage,
             orientedPixelSize: orientedSize,
-            durationSeconds: seconds
+            durationSeconds: seconds,
+            hdrTransferFunction: hdrTransfer
         )
     }
 
+    /// Detects iPhone Dolby Vision / 10-bit HLG or HDR10 PQ transfer metadata from a video track.
+    static func detectHDRTransferFunction(from descriptions: [CMFormatDescription]) -> String? {
+        for description in descriptions {
+            guard let rawTransfer = CMFormatDescriptionGetExtension(
+                description,
+                extensionKey: kCMFormatDescriptionExtension_TransferFunction
+            ) as? String else {
+                continue
+            }
+
+            if rawTransfer == (kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String) {
+                return AVVideoTransferFunction_ITU_R_2100_HLG
+            }
+            if rawTransfer == (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String) {
+                return AVVideoTransferFunction_SMPTE_ST_2084_PQ
+            }
+        }
+        return nil
+    }
+
     /// Builds a live Metal-accelerated `AVVideoComposition` applying AmberRoll's film pipeline
-    /// and animated per-frame 35mm grain to every decoded video frame.
+    /// and 24fps 35mm grain to every decoded video frame—preserving 10-bit BT.2020 HDR when present.
     static func makeLiveVideoComposition(
         for asset: AVAsset,
+        hdrTransferFunction: String?,
         engine: FilmFilterEngine,
         filterState: VideoFilterState
     ) async throws -> AVVideoComposition {
-        try await AVVideoComposition.videoComposition(with: asset) { request in
+        let isHDR = hdrTransferFunction != nil
+
+        let baseComposition = try await AVVideoComposition.videoComposition(with: asset) { request in
             let snapshot = filterState.read()
             let source = request.sourceImage
 
@@ -133,15 +159,35 @@ nonisolated enum VideoLoader {
             }
 
             let seedOffset = FilmFilterEngine.cinemaGrainSeedOffset(for: request.compositionTime)
-            let output = engine.applyPipeline(
-                to: source,
-                recipe: snapshot.recipe,
-                adjustments: snapshot.adjustments,
-                grainSeedOffset: seedOffset,
-                isVideo: true
-            )
+            let output: CIImage
+            if isHDR {
+                output = engine.applyHDRVideoPipeline(
+                    to: source,
+                    recipe: snapshot.recipe,
+                    adjustments: snapshot.adjustments,
+                    grainSeedOffset: seedOffset
+                )
+            } else {
+                output = engine.applyPipeline(
+                    to: source,
+                    recipe: snapshot.recipe,
+                    adjustments: snapshot.adjustments,
+                    grainSeedOffset: seedOffset,
+                    isVideo: true
+                )
+            }
             request.finish(with: output, context: engine.ciContext)
         }
+
+        if let transferFunction = hdrTransferFunction,
+           let mutable = baseComposition.mutableCopy() as? AVMutableVideoComposition {
+            mutable.colorPrimaries = AVVideoColorPrimaries_ITU_R_2020
+            mutable.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_2020
+            mutable.colorTransferFunction = transferFunction
+            return mutable
+        }
+
+        return baseComposition
     }
 
     static func removeTemporaryVideo(at url: URL) {

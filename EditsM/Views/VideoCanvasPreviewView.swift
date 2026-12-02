@@ -148,7 +148,7 @@ struct VideoCanvasPreviewView: View {
 
                 Spacer(minLength: 4)
 
-                Text("\(video.formattedDuration) · \(video.formattedDimensions)")
+                Text(video.formattedMetadata)
                     .font(DarkroomTheme.monoBadgeFont)
                     .foregroundStyle(DarkroomTheme.textSecondary)
                     .padding(.horizontal, 9)

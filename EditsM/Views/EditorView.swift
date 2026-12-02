@@ -35,7 +35,7 @@ struct EditorView: View {
                                   let previewImage = viewModel.displayedPreviewImage {
                             CanvasPreviewView(
                                 image: previewImage,
-                                originalImage: loadedPhoto.previewImage,
+                                originalImage: loadedPhoto.displayOriginalPreviewImage,
                                 dimensionsLabel: loadedPhoto.formattedDimensions,
                                 activeStatusLabel: viewModel.canvasStatusBadge,
                                 hasActiveEdits: viewModel.hasActiveEdits,
@@ -130,6 +130,7 @@ struct EditorView: View {
                 PhotosPicker(
                     selection: $viewModel.selectedPickerItem,
                     matching: .any(of: [.images, .videos]),
+                    preferredItemEncoding: .current,
                     photoLibrary: .shared()
                 ) {
                     topBarCircleIcon("photo.badge.plus", foreground: DarkroomTheme.textPrimary)

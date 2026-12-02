@@ -1,6 +1,7 @@
 import Foundation
 import Photos
 import UIKit
+import UniformTypeIdentifiers
 
 nonisolated enum PhotoExportError: LocalizedError, Sendable {
     case renderFailed
@@ -36,16 +37,11 @@ nonisolated struct ExportedShareItem: Identifiable, Sendable {
 }
 
 nonisolated enum PhotoExporter {
-    static let defaultJPEGQuality: CGFloat = 0.94
+    static let defaultQuality: Double = 0.94
 
-    static func encodeJPEG(from image: UIImage, quality: CGFloat = defaultJPEGQuality) throws -> Data {
-        guard let data = image.jpegData(compressionQuality: quality) else {
-            throw PhotoExportError.encodingFailed
-        }
-        return data
-    }
-
-    static func saveJPEGToPhotoLibrary(_ jpegData: Data) async throws {
+    /// Saves an encoded HEIC (with Adaptive HDR Gain Map) or Display P3 JPEG directly
+    /// to the Photo Library with explicit UTI metadata so iOS Photos preserves full HDR.
+    static func savePhotoToPhotoLibrary(_ export: EncodedPhotoExport) async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
             throw PhotoExportError.photoLibraryPermissionDenied
@@ -54,7 +50,11 @@ nonisolated enum PhotoExporter {
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 let request = PHAssetCreationRequest.forAsset()
-                request.addResource(with: .photo, data: jpegData, options: nil)
+                let options = PHAssetResourceCreationOptions()
+                options.uniformTypeIdentifier = export.fileExtension == "heic"
+                    ? UTType.heic.identifier
+                    : UTType.jpeg.identifier
+                request.addResource(with: .photo, data: export.data, options: options)
             }
         } catch {
             throw PhotoExportError.saveFailed(error.localizedDescription)
@@ -79,17 +79,17 @@ nonisolated enum PhotoExporter {
         }
     }
 
-    static func writeTemporaryJPEG(_ jpegData: Data, presetName: String) throws -> URL {
+    static func writeTemporaryPhoto(_ export: EncodedPhotoExport, presetName: String) throws -> URL {
         let sanitizedPreset = presetName
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .joined()
         let stem = sanitizedPreset.isEmpty ? "Edit" : sanitizedPreset
         let timestamp = Int(Date().timeIntervalSince1970)
-        let filename = "AmberRoll_\(stem)_\(timestamp).jpg"
+        let filename = "AmberRoll_\(stem)_\(timestamp).\(export.fileExtension)"
         let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
 
         do {
-            try jpegData.write(to: fileURL, options: [.atomic])
+            try export.data.write(to: fileURL, options: [.atomic])
             return fileURL
         } catch {
             throw PhotoExportError.temporaryFileWriteFailed

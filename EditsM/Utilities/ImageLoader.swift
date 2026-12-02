@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Foundation
 import ImageIO
 import UIKit
@@ -19,8 +20,12 @@ enum ImageLoader {
     nonisolated static let maxThumbnailPixelSize: CGFloat = 240
 
     /// Decodes orientation-normalized preview and thumbnail proxies from raw image bytes
-    /// off the main actor using ImageIO so large photos stay lightweight in memory.
-    nonisolated static func loadPhoto(from data: Data) throws -> LoadedPhoto {
+    /// off the main actor using ImageIO, detecting Apple Adaptive HDR Gain Maps and preparing
+    /// a live 16-bit XDR preview when the source image is HDR.
+    nonisolated static func loadPhoto(
+        from data: Data,
+        engine: FilmFilterEngine? = nil
+    ) throws -> LoadedPhoto {
         let sourceOptions: [CFString: Any] = [
             kCGImageSourceShouldCache: false
         ]
@@ -40,12 +45,41 @@ enum ImageLoader {
         let thumbnailSourceImage = UIImage(cgImage: thumbCGImage, scale: 1.0, orientation: .up)
         let resolvedOriginalSize = originalSize ?? CGSize(width: previewCGImage.width, height: previewCGImage.height)
 
+        let hasHDR = detectHDR(in: data)
+        let hdrPreview: UIImage?
+        if hasHDR, let engine {
+            hdrPreview = engine.renderOriginalHDRPreview(from: previewImage, originalHDRData: data)
+        } else {
+            hdrPreview = nil
+        }
+
         return LoadedPhoto(
             originalData: data,
             previewImage: previewImage,
+            originalHDRPreviewImage: hdrPreview,
             thumbnailSourceImage: thumbnailSourceImage,
-            originalPixelSize: resolvedOriginalSize
+            originalPixelSize: resolvedOriginalSize,
+            isHDR: hasHDR
         )
+    }
+
+    nonisolated private static func detectHDR(in data: Data) -> Bool {
+        if let gainMap = CIImage(
+            data: data,
+            options: [.applyOrientationProperty: true, .auxiliaryHDRGainMap: true]
+        ), !gainMap.extent.isEmpty {
+            return true
+        }
+
+        if #available(iOS 18.0, *),
+           let expanded = CIImage(
+               data: data,
+               options: [.applyOrientationProperty: true, .expandToHDR: true]
+           ), expanded.contentHeadroom > 1.05 {
+            return true
+        }
+
+        return false
     }
 
     nonisolated private static func makeThumbnail(from source: CGImageSource, maxPixelSize: CGFloat) -> CGImage? {

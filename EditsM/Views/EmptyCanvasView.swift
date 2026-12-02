@@ -539,6 +539,7 @@ struct EmptyCanvasView: View {
                 PhotosPicker(
                     selection: $selectedPickerItem,
                     matching: .any(of: [.images, .videos]),
+                    preferredItemEncoding: .current,
                     photoLibrary: .shared()
                 ) {
                     HStack(spacing: 8) {

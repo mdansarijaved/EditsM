@@ -115,7 +115,7 @@ final class PhotoEditorViewModel {
     }
 
     var displayedPreviewImage: UIImage? {
-        renderedPreviewImage ?? loadedPhoto?.previewImage
+        renderedPreviewImage ?? loadedPhoto?.displayOriginalPreviewImage
     }
 
     var canvasStatusBadge: String? {
@@ -309,10 +309,13 @@ final class PhotoEditorViewModel {
         defer { isExporting = false }
 
         do {
-            let jpegData = try await renderFullResolutionJPEGData()
-            try await PhotoExporter.saveJPEGToPhotoLibrary(jpegData)
+            let exported = try await renderFullResolutionPhotoExport()
+            try await PhotoExporter.savePhotoToPhotoLibrary(exported)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            showToast(message: "Saved to Photos", systemImage: "checkmark.circle.fill")
+            showToast(
+                message: exported.isHDR ? "Saved HDR to Photos" : "Saved to Photos",
+                systemImage: "checkmark.circle.fill"
+            )
         } catch PhotoExportError.photoLibraryPermissionDenied {
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
             showPhotoPermissionAlert = true
@@ -335,10 +338,10 @@ final class PhotoEditorViewModel {
         defer { isExporting = false }
 
         do {
-            let jpegData = try await renderFullResolutionJPEGData()
+            let exported = try await renderFullResolutionPhotoExport()
             let presetName = selectedPreset.name
             let fileURL = try await Task.detached(priority: .userInitiated) {
-                try PhotoExporter.writeTemporaryJPEG(jpegData, presetName: presetName)
+                try PhotoExporter.writeTemporaryPhoto(exported, presetName: presetName)
             }.value
 
             cleanupPendingShareFile()
@@ -384,6 +387,7 @@ final class PhotoEditorViewModel {
             do {
                 let exportedURL = try await VideoExporter.exportVideo(
                     sourceURL: video.url,
+                    hdrTransferFunction: video.hdrTransferFunction,
                     presetName: presetName,
                     recipe: recipe,
                     adjustments: currentAdjustments,
@@ -406,7 +410,10 @@ final class PhotoEditorViewModel {
                     }
                     try await PhotoExporter.saveVideoToPhotoLibrary(at: exportedURL)
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    self?.showToast(message: "Video saved to Photos", systemImage: "checkmark.circle.fill")
+                    self?.showToast(
+                        message: video.isHDR ? "HDR video saved to Photos" : "Video saved to Photos",
+                        systemImage: "checkmark.circle.fill"
+                    )
 
                 case .shareSheet:
                     self?.cleanupPendingShareFile()
@@ -440,23 +447,7 @@ final class PhotoEditorViewModel {
         }
     }
 
-    /// Renders the currently edited photo at full native resolution off the main actor.
-    func renderFullResolutionImage() async -> UIImage? {
-        guard let photo = loadedPhoto else { return nil }
-        let recipe = selectedPreset.recipe
-        let currentAdjustments = adjustments
-        let engine = filterEngine
-
-        return await Task.detached(priority: .userInitiated) {
-            engine.renderFullResolution(
-                from: photo.originalData,
-                recipe: recipe,
-                adjustments: currentAdjustments
-            )
-        }.value
-    }
-
-    private func renderFullResolutionJPEGData() async throws -> Data {
+    private func renderFullResolutionPhotoExport() async throws -> EncodedPhotoExport {
         guard let photo = loadedPhoto else {
             throw PhotoExportError.renderFailed
         }
@@ -466,14 +457,14 @@ final class PhotoEditorViewModel {
         let engine = filterEngine
 
         return try await Task.detached(priority: .userInitiated) {
-            guard let fullImage = engine.renderFullResolution(
+            guard let exported = engine.encodeFullResolutionPhoto(
                 from: photo.originalData,
                 recipe: recipe,
                 adjustments: currentAdjustments
             ) else {
-                throw PhotoExportError.renderFailed
+                throw PhotoExportError.encodingFailed
             }
-            return try PhotoExporter.encodeJPEG(from: fullImage)
+            return exported
         }.value
     }
 
@@ -633,6 +624,7 @@ final class PhotoEditorViewModel {
 
                 let targetPhotoID = photo.id
                 let sourceImage = photo.previewImage
+                let hdrData = photo.isHDR ? photo.originalData : nil
                 let recipe = self.selectedPreset.recipe
                 let currentAdjustments = self.adjustments
 
@@ -643,7 +635,12 @@ final class PhotoEditorViewModel {
                 }
 
                 let output = await Task.detached(priority: .userInitiated) {
-                    engine.render(image: sourceImage, recipe: recipe, adjustments: currentAdjustments)
+                    engine.render(
+                        image: sourceImage,
+                        recipe: recipe,
+                        adjustments: currentAdjustments,
+                        originalHDRData: hdrData
+                    )
                 }.value
 
                 guard !Task.isCancelled, self.loadedPhoto?.id == targetPhotoID else {
@@ -709,8 +706,9 @@ final class PhotoEditorViewModel {
 
         try Task.checkCancellation()
 
+        let engine = filterEngine
         let photo = try await Task.detached(priority: .userInitiated) {
-            try ImageLoader.loadPhoto(from: data)
+            try ImageLoader.loadPhoto(from: data, engine: engine)
         }.value
 
         try Task.checkCancellation()
@@ -737,6 +735,7 @@ final class PhotoEditorViewModel {
             let asset = AVURLAsset(url: loaded.url)
             let composition = try await VideoLoader.makeLiveVideoComposition(
                 for: asset,
+                hdrTransferFunction: loaded.hdrTransferFunction,
                 engine: filterEngine,
                 filterState: videoFilterState
             )

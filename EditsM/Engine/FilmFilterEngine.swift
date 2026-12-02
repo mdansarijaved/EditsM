@@ -3,17 +3,37 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import CoreMedia
 import Foundation
+import ImageIO
 import Metal
 import UIKit
 
-/// Metal-backed Core Image rendering engine for Kodak and classic analog film emulation.
-/// `CIContext` is immutable and thread-safe after initialization; each render builds fresh
-/// stateless `CIFilter` nodes so previews, thumbnails, and exports can run concurrently off-main.
+nonisolated struct EncodedPhotoExport: Sendable {
+    let data: Data
+    let fileExtension: String
+    let isHDR: Bool
+}
+
+/// Metal-backed 16-bit wide-gamut (`RGBAh`, extended linear Display P3) Core Image engine
+/// for analog film emulation with full Apple Adaptive HDR Gain Map preservation on photos
+/// and 10-bit BT.2020 HDR preservation on videos.
 nonisolated final class FilmFilterEngine: @unchecked Sendable {
     let ciContext: CIContext
 
+    private let extendedLinearP3: CGColorSpace
+    private let displayP3: CGColorSpace
+
     init() {
+        let linearP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+            ?? CGColorSpaceCreateDeviceRGB()
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3)
+            ?? CGColorSpaceCreateDeviceRGB()
+
+        self.extendedLinearP3 = linearP3
+        self.displayP3 = p3
+
         let options: [CIContextOption: Any] = [
+            .workingFormat: CIFormat.RGBAh,
+            .workingColorSpace: linearP3,
             .cacheIntermediates: false,
             .highQualityDownsample: true
         ]
@@ -25,45 +45,6 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         }
     }
 
-    /// Renders a filtered `UIImage` from an already orientation-normalized source image
-    /// (such as the 1600px preview proxy or 240px filmstrip thumbnail proxy).
-    func render(
-        image: UIImage,
-        recipe: FilmRecipe,
-        adjustments: EditAdjustments = .neutral
-    ) -> UIImage? {
-        guard let baseCI = makeNormalizedCIImage(from: image) else {
-            return nil
-        }
-
-        let outputCI = applyPipeline(to: baseCI, recipe: recipe, adjustments: adjustments)
-        guard let cgImage = ciContext.createCGImage(outputCI, from: baseCI.extent) else {
-            return nil
-        }
-
-        return UIImage(cgImage: cgImage, scale: image.scale, orientation: .up)
-    }
-
-    /// Renders the active film recipe onto the full-resolution source bytes, honoring EXIF orientation.
-    func renderFullResolution(
-        from originalData: Data,
-        recipe: FilmRecipe,
-        adjustments: EditAdjustments = .neutral
-    ) -> UIImage? {
-        guard let rawCI = CIImage(data: originalData, options: [.applyOrientationProperty: true]),
-              !rawCI.extent.isEmpty else {
-            return nil
-        }
-
-        let normalizedCI = normalizeOrigin(rawCI)
-        let outputCI = applyPipeline(to: normalizedCI, recipe: recipe, adjustments: adjustments)
-        guard let cgImage = ciContext.createCGImage(outputCI, from: normalizedCI.extent) else {
-            return nil
-        }
-
-        return UIImage(cgImage: cgImage, scale: 1.0, orientation: .up)
-    }
-
     /// Computes a deterministic 24fps cinema-cadence grain offset from a video frame's timestamp
     /// so motion-picture grain breathes at authentic 35mm film cadence instead of shaky 60Hz jitter.
     static func cinemaGrainSeedOffset(for time: CMTime) -> CGPoint {
@@ -72,6 +53,164 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         let seedX = (cinemaFrame * 137.0).truncatingRemainder(dividingBy: 4096.0)
         let seedY = (cinemaFrame * 293.0).truncatingRemainder(dividingBy: 4096.0)
         return CGPoint(x: seedX, y: seedY)
+    }
+
+    /// Renders a filtered `UIImage` from an orientation-normalized SDR proxy image.
+    /// When `originalHDRData` is provided for an HDR photo, re-applies the original Apple
+    /// HDR Gain Map and renders 16-bit half-float extended Display P3 so SwiftUI displays live HDR.
+    func render(
+        image: UIImage,
+        recipe: FilmRecipe,
+        adjustments: EditAdjustments = .neutral,
+        originalHDRData: Data? = nil
+    ) -> UIImage? {
+        guard let baseCI = makeNormalizedCIImage(from: image) else {
+            return nil
+        }
+
+        let gradedSDR = applyPipeline(to: baseCI, recipe: recipe, adjustments: adjustments)
+
+        if #available(iOS 18.0, *),
+           let hdrData = originalHDRData,
+           let auxGainMap = extractHDRGainMap(from: hdrData) {
+            let hdrPreview = gradedSDR.applyingGainMap(auxGainMap)
+            if let cgImage = ciContext.createCGImage(
+                hdrPreview,
+                from: baseCI.extent,
+                format: .RGBAh,
+                colorSpace: extendedLinearP3
+            ) {
+                return UIImage(cgImage: cgImage, scale: image.scale, orientation: .up)
+            }
+        }
+
+        guard let cgImage = ciContext.createCGImage(
+            gradedSDR,
+            from: baseCI.extent,
+            format: .RGBA8,
+            colorSpace: displayP3
+        ) else {
+            return nil
+        }
+
+        return UIImage(cgImage: cgImage, scale: image.scale, orientation: .up)
+    }
+
+    /// Renders an unmodified HDR preview `UIImage` for press-and-hold Original comparison on XDR displays.
+    func renderOriginalHDRPreview(from sdrPreviewImage: UIImage, originalHDRData: Data) -> UIImage? {
+        guard #available(iOS 18.0, *),
+              let baseCI = makeNormalizedCIImage(from: sdrPreviewImage),
+              let auxGainMap = extractHDRGainMap(from: originalHDRData) else {
+            return nil
+        }
+
+        let hdrPreview = baseCI.applyingGainMap(auxGainMap)
+        guard let cgImage = ciContext.createCGImage(
+            hdrPreview,
+            from: baseCI.extent,
+            format: .RGBAh,
+            colorSpace: extendedLinearP3
+        ) else {
+            return nil
+        }
+
+        return UIImage(cgImage: cgImage, scale: sdrPreviewImage.scale, orientation: .up)
+    }
+
+    /// Encodes the full-resolution edited photo directly from original bytes:
+    /// - Preserves Apple's Adaptive HDR Gain Map in a Display P3 HEIC file when the source is HDR
+    ///   (matching iOS Photos' built-in HDR editing behavior).
+    /// - Encodes a high-quality Display P3 JPEG for standard SDR photos.
+    func encodeFullResolutionPhoto(
+        from originalData: Data,
+        recipe: FilmRecipe,
+        adjustments: EditAdjustments = .neutral,
+        quality: Double = 0.94
+    ) -> EncodedPhotoExport? {
+        guard let rawSDR = CIImage(data: originalData, options: [.applyOrientationProperty: true]),
+              !rawSDR.extent.isEmpty else {
+            return nil
+        }
+
+        let normalizedSDR = normalizeOrigin(rawSDR)
+        let gradedSDR = applyPipeline(to: normalizedSDR, recipe: recipe, adjustments: adjustments)
+        let qualityKey = CIImageRepresentationOption(
+            rawValue: kCGImageDestinationLossyCompressionQuality as String
+        )
+
+        // Path 1: Source has an embedded Apple HDR Gain Map (standard iPhone HDR HEIC / JPEG).
+        if let auxGainMap = extractHDRGainMap(from: originalData) {
+            let options: [CIImageRepresentationOption: Any] = [
+                .hdrGainMapImage: auxGainMap,
+                qualityKey: quality
+            ]
+            if let heicData = ciContext.heifRepresentation(
+                of: gradedSDR,
+                format: .RGBA8,
+                colorSpace: displayP3,
+                options: options
+            ) {
+                return EncodedPhotoExport(data: heicData, fileExtension: "heic", isHDR: true)
+            }
+        }
+
+        // Path 2: Source is an HDR image without an Apple gain map (e.g. ISO gain-map / 10-bit PQ HEIC).
+        if #available(iOS 18.0, *),
+           let rawHDR = CIImage(
+               data: originalData,
+               options: [.applyOrientationProperty: true, .expandToHDR: true]
+           ), rawHDR.contentHeadroom > 1.05 {
+            let normalizedHDR = normalizeOrigin(rawHDR)
+            let gradedHDR = applyHDRSplitPipeline(
+                to: normalizedHDR,
+                recipe: recipe,
+                adjustments: adjustments,
+                grainSeedOffset: .zero,
+                isVideo: false
+            )
+            let options: [CIImageRepresentationOption: Any] = [
+                .hdrImage: gradedHDR,
+                qualityKey: quality
+            ]
+            if let heicData = ciContext.heifRepresentation(
+                of: gradedSDR,
+                format: .RGBA8,
+                colorSpace: displayP3,
+                options: options
+            ) {
+                return EncodedPhotoExport(data: heicData, fileExtension: "heic", isHDR: true)
+            }
+        }
+
+        // Path 3: Standard SDR photo encoded in wide-gamut Display P3 JPEG.
+        let jpegOptions: [CIImageRepresentationOption: Any] = [qualityKey: quality]
+        guard let jpegData = ciContext.jpegRepresentation(
+            of: gradedSDR,
+            colorSpace: displayP3,
+            options: jpegOptions
+        ) else {
+            return nil
+        }
+
+        return EncodedPhotoExport(data: jpegData, fileExtension: "jpg", isHDR: false)
+    }
+
+    /// Renders an extended-range 10-bit HDR video frame without clipping specular highlights > 1.0.
+    /// Splits SDR `[0, 1]` for full tone-curve/grain grading and grades HDR excess `> 1.0` linearly
+    /// so bright highlights retain full BT.2020 HLG/PQ headroom with the film stock's color character.
+    func applyHDRVideoPipeline(
+        to inputImage: CIImage,
+        recipe: FilmRecipe,
+        adjustments: EditAdjustments,
+        grainSeedOffset: CGPoint
+    ) -> CIImage {
+        applyHDRSplitPipeline(
+            to: inputImage,
+            recipe: recipe,
+            adjustments: adjustments,
+            grainSeedOffset: grainSeedOffset,
+            isVideo: true
+        )
     }
 
     /// Builds the composable Core Image filter graph for a film recipe and user adjustments.
@@ -137,6 +276,141 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         }
 
         return current.cropped(to: extent)
+    }
+
+    // MARK: - Non-Clamping HDR Split Pipeline
+
+    private func applyHDRSplitPipeline(
+        to inputImage: CIImage,
+        recipe: FilmRecipe,
+        adjustments: EditAdjustments,
+        grainSeedOffset: CGPoint,
+        isVideo: Bool
+    ) -> CIImage {
+        let extent = inputImage.extent
+        guard !extent.isEmpty else { return inputImage }
+
+        // 1. Separate SDR range [0, 1] from extended HDR headroom > 1.0.
+        let clampSDR = CIFilter.colorClamp()
+        clampSDR.inputImage = inputImage
+        clampSDR.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
+        clampSDR.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
+        let sdrBase = (clampSDR.outputImage ?? inputImage).cropped(to: extent)
+
+        let subOne = CIFilter.colorMatrix()
+        subOne.inputImage = inputImage
+        subOne.rVector = CIVector(x: 1, y: 0, z: 0, w: 0)
+        subOne.gVector = CIVector(x: 0, y: 1, z: 0, w: 0)
+        subOne.bVector = CIVector(x: 0, y: 0, z: 1, w: 0)
+        subOne.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        subOne.biasVector = CIVector(x: -1, y: -1, z: -1, w: 0)
+
+        let clampExcess = CIFilter.colorClamp()
+        clampExcess.inputImage = subOne.outputImage ?? inputImage
+        clampExcess.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
+        clampExcess.maxComponents = CIVector(x: 16, y: 16, z: 16, w: 1)
+        let hdrExcess = (clampExcess.outputImage ?? inputImage).cropped(to: extent)
+
+        // 2. Grade SDR [0, 1] with the complete analog film recipe + tone curve + grain.
+        let gradedSDR = applyPipeline(
+            to: sdrBase,
+            recipe: recipe,
+            adjustments: adjustments,
+            grainSeedOffset: grainSeedOffset,
+            isVideo: isVideo
+        )
+
+        // 3. Grade HDR specular excess (> 1.0) using strictly linear non-clamping stages
+        //    so bright HDR highlights adopt the film's warmth/monochrome character without clipping.
+        let gradedExcess = applyLinearHighlightGrade(
+            to: hdrExcess,
+            recipe: recipe,
+            adjustments: adjustments,
+            extent: extent
+        )
+
+        // 4. Recombine SDR + HDR excess and lock alpha = 1.0 so downstream encoders never divide by alpha = 2.
+        let add = CIFilter.additionCompositing()
+        add.inputImage = gradedExcess
+        add.backgroundImage = gradedSDR
+        return (add.outputImage ?? gradedSDR)
+            .cropped(to: extent)
+            .settingAlphaOne(in: extent)
+    }
+
+    private func applyLinearHighlightGrade(
+        to excess: CIImage,
+        recipe: FilmRecipe,
+        adjustments: EditAdjustments,
+        extent: CGRect
+    ) -> CIImage {
+        let clampedIntensity = min(max(adjustments.intensity, 0.0), 1.0)
+        var current = excess
+
+        if !recipe.isIdentity && clampedIntensity > 0.001 {
+            var styled = excess
+
+            if abs(recipe.exposureEV) > 0.001 {
+                styled = applyExposure(to: styled, ev: recipe.exposureEV)
+            }
+
+            if abs(recipe.temperatureShift) > 0.001 || abs(recipe.tintShift) > 0.001 {
+                styled = applyTemperatureAndTint(
+                    to: styled,
+                    temperatureShift: recipe.temperatureShift,
+                    tintShift: recipe.tintShift
+                )
+            }
+
+            if recipe.isMonochrome {
+                styled = applyMonochrome(
+                    to: styled,
+                    weights: recipe.monochromeWeights,
+                    bias: RGBTriplet(r: 0, g: 0, b: 0)
+                )
+            } else if recipe.colorMatrix != .identity {
+                // Apply linear channel matrix without additive shadow bias so excess stays 0 on SDR pixels.
+                let zeroBiasMatrix = ColorChannelMatrix(
+                    rVector: recipe.colorMatrix.rVector,
+                    gVector: recipe.colorMatrix.gVector,
+                    bVector: recipe.colorMatrix.bVector,
+                    bias: RGBTriplet(r: 0, g: 0, b: 0)
+                )
+                styled = applyColorMatrix(to: styled, matrix: zeroBiasMatrix)
+            }
+
+            if recipe.vignetteIntensity > 0.001 {
+                styled = applyVignette(
+                    to: styled,
+                    intensity: recipe.vignetteIntensity,
+                    radius: recipe.vignetteRadius
+                )
+            }
+
+            if clampedIntensity < 0.999 {
+                current = blend(base: excess, overlay: styled, amount: clampedIntensity, extent: extent)
+            } else {
+                current = styled
+            }
+        }
+
+        if abs(adjustments.exposure) > 0.001 {
+            current = applyExposure(to: current, ev: adjustments.exposure)
+        }
+
+        if abs(adjustments.warmth) > 0.001 {
+            current = applyTemperatureAndTint(
+                to: current,
+                temperatureShift: adjustments.warmth * 1400.0,
+                tintShift: 0.0
+            )
+        }
+
+        let clampNonNegative = CIFilter.colorClamp()
+        clampNonNegative.inputImage = current
+        clampNonNegative.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
+        clampNonNegative.maxComponents = CIVector(x: 16, y: 16, z: 16, w: 1)
+        return (clampNonNegative.outputImage ?? current).cropped(to: extent)
     }
 
     // MARK: - Recipe Stages
@@ -241,7 +515,6 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
     ) -> CIImage {
         let filter = CIFilter.temperatureAndTint()
         filter.inputImage = image
-        // Shifting `neutral` above 6500K warms toward golden/amber; below 6500K cools toward tungsten/cyan.
         filter.neutral = CIVector(x: 6500.0 + temperatureShift, y: tintShift)
         filter.targetNeutral = CIVector(x: 6500.0, y: 0.0)
         return filter.outputImage ?? image
@@ -372,10 +645,7 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         return screenBlend.outputImage?.cropped(to: extent) ?? image
     }
 
-    /// Generates authentic dual-octave silver-halide film grain blended in perceptual sRGB space:
-    /// - Fine optically rounded halide crystals + larger soft organic emulsion clumps
-    /// - Natural midtone response that tapers smoothly in deep shadows and bright highlights (no shaky shadow static)
-    /// - Subtle dye-cloud micro-chroma on color films, pure monochrome silver on B&W stocks
+    /// Generates authentic dual-octave silver-halide film grain blended in perceptual sRGB space.
     private func applyFilmGrain(
         to image: CIImage,
         amount: Double,
@@ -389,8 +659,6 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
             return image
         }
 
-        // Blend in perceptual sRGB so Soft Light naturally peaks in midtones and rolls off
-        // cleanly in shadows and highlights instead of amplifying dark linear noise.
         let toSRGB = CIFilter.linearToSRGBToneCurve()
         toSRGB.inputImage = image
         guard let srgbImage = toSRGB.outputImage else {
@@ -403,7 +671,6 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
         let shaped = pow(clampedAmount, 1.15)
         let chroma = isMonochrome ? 0.0 : 0.14
 
-        // Octave 1: Fine optically softened silver-halide crystals
         let fineScale = max(1.18, baseScale * 1.18)
         let fineGrain = makeGrainOctave(
             rawNoise: rawNoise,
@@ -415,7 +682,6 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
             offset: seedOffset
         )
 
-        // Octave 2: Soft organic emulsion clumps for genuine 35mm chemical depth
         let clumpScale = max(2.25, baseScale * 2.35)
         let clumpOffset = CGPoint(x: seedOffset.x + 719.0, y: seedOffset.y + 1237.0)
         let clumpGrain = makeGrainOctave(
@@ -456,7 +722,6 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
             ? rawNoise
             : rawNoise.transformed(by: CGAffineTransform(translationX: offset.x, y: offset.y))
 
-        // Pad bounds slightly to avoid edge artifacts during optical Gaussian rounding.
         let noiseExtent = CGRect(
             x: floor(extent.minX / scale) - 4,
             y: floor(extent.minY / scale) - 4,
@@ -464,7 +729,6 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
             height: ceil(extent.height / scale) + 8
         )
 
-        // Force alpha = 1.0 before `CIColorMatrix` so Core Image never unpremultiplies by tiny random alphas.
         let opaqueNoise = shifted
             .cropped(to: noiseExtent)
             .settingAlphaOne(in: noiseExtent)
@@ -515,6 +779,16 @@ nonisolated final class FilmFilterEngine: @unchecked Sendable {
     }
 
     // MARK: - Helpers
+
+    private func extractHDRGainMap(from data: Data) -> CIImage? {
+        guard let gainMap = CIImage(
+            data: data,
+            options: [.applyOrientationProperty: true, .auxiliaryHDRGainMap: true]
+        ), !gainMap.extent.isEmpty else {
+            return nil
+        }
+        return normalizeOrigin(gainMap)
+    }
 
     private func makeNormalizedCIImage(from image: UIImage) -> CIImage? {
         if let cgImage = image.cgImage {
